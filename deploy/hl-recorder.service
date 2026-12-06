@@ -1,0 +1,25 @@
+# systemd unit for the Hyperliquid websocket recorder.
+# Install: sudo cp deploy/hl-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now hl-recorder && journalctl -u hl-recorder -f
+# Assumes the repo at /opt/hl_scalper with a venv in /opt/hl_scalper/.venv and data in /srv/hl-data.
+[Unit]
+Description=Hyperliquid public websocket recorder (hl_scalper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hlrec
+WorkingDirectory=/opt/hl_scalper
+Environment=HL_SCALPER_DATA_DIR=/srv/hl-data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/hl_scalper/.venv/bin/python -m hl_scalper.live.ws_recorder --data-dir /srv/hl-data
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/hl-data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

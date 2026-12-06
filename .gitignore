@@ -1,0 +1,18 @@
+# environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+# data & large outputs (rebuildable)
+/data/
+reports/runs/
+*.parquet
+*.log
+# secrets — never commit keys
+.env
+.env.*
+*.key
+secrets/
+*.pem
+/research/

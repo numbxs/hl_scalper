@@ -75,10 +75,10 @@ def features(fx: Features) -> pd.DataFrame:
 
 class MetaLabeler:
     def __init__(self, fx: Features, k: float = 3.0, rr: float = 3.0, sample_every: int = 2,
-                 X: pd.DataFrame | None = None):
+                 X: pd.DataFrame | None = None, feature_fn=None):
         self.fx, self.k, self.rr, self.every = fx, k, rr, sample_every
         df = fx.df
-        self.X = features(fx) if X is None else X
+        self.X = (feature_fn or features)(fx) if X is None else X
         self.sl = atr_stop(fx, k)
         o, h, l = (df[x].to_numpy() for x in ("open", "high", "low"))
         sl = self.sl.to_numpy()
@@ -134,7 +134,8 @@ class MetaLabeler:
         return self._signals(pl_t, ps_t, b, e, tl, ts), info
 
 
-def walk_forward_meta(df, fx, folds, fee, exec_cfg, risk, ks=(3.0, 6.0), exec_mode="taker", labelers=None):
+def walk_forward_meta(df, fx, folds, fee, exec_cfg, risk, ks=(3.0, 6.0), exec_mode="taker", labelers=None,
+                      name="meta_ml"):
     """Walk-forward for the meta-labeler: per fold, choose k (and probability cut) on the
     validation tail of the train window, then trade the test window."""
     from .walkforward import WFResult, summarize
@@ -158,6 +159,6 @@ def walk_forward_meta(df, fx, folds, fee, exec_cfg, risk, ks=(3.0, 6.0), exec_mo
         if len(rt.trades):
             all_trades.append(rt.trades.assign(fold=row["test_start"]))
     trades = pd.concat(all_trades, ignore_index=True) if all_trades else pd.DataFrame()
-    res = WFResult("meta_ml", fee.name, exec_mode, trades, rows)
+    res = WFResult(name, fee.name, exec_mode, trades, rows)
     res.summary = summarize(trades, rows, test_days, gated)
     return res

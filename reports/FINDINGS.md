@@ -44,3 +44,11 @@ positive" gate does not rescue any of them (it mostly sits out, or loses a littl
 - HL order-book / trade data (record via websocket) for microstructure signals; candles are too coarse.
 - Maker-only execution with queue modelling, only relevant on HL-direct fees.
 - Funding/basis or cross-venue signals rather than pure price patterns.
+
+## Phase 3 update (2026-12-06): order-flow signals
+
+Order-flow / order-book proxies from the Binance archive (aggTrades, bookDepth, OI metrics; 92 days,
+30d→7d walk-forward, 8 OOS weeks) were tested: no strategy is positive under PerpX fees; at HL-direct fees only
+the phase-2 `mean_reversion` setup is marginally positive (+0.05 R, t≈0.4, not significant). 2:1 RR and maker-only
+entries do not change the conclusion. Max OOS frequency ~6 trades/day. Details:
+`reports/microstructure_results.md`.

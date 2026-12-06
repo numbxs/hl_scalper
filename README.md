@@ -16,6 +16,9 @@ sends orders.
 | Signals | `src/hl_scalper/signals/` | squeeze breakout, taker-flow momentum, mean reversion, stop-run fade, session breakout, random baseline |
 | ML meta-labeler | `src/hl_scalper/research/meta.py` | gradient boosting on triple-barrier labels, trained inside each fold |
 | Walk-forward | `src/hl_scalper/research/walkforward.py` | 120-day train → 30-day test, rolled monthly; OOS only |
+| Order-flow data | `src/hl_scalper/data/binance_flow.py` | Binance aggTrades/bookDepth/metrics → 1m flow bars (CVD, imbalance, large trades, sweeps, depth, OI) |
+| Micro signals | `src/hl_scalper/signals/micro.py` | burst follow, sweep fade, OBI+flow, CVD divergence, OI momentum, `meta_micro` |
+| Live HL recorder | `src/hl_scalper/live/`, `deploy/` | Hyperliquid WS recorder (l2Book, trades, bbo, activeAssetCtx) + health check; Dockerfile / systemd unit |
 | Docs | `docs/research-plan.md`, `reports/walkforward_results.md` | API/fee research, results |
 | Tests | `tests/` | engine fill rules, risk rules, sizing, no-look-ahead, store |
 
@@ -36,6 +39,32 @@ python scripts/make_report.py reports/runs/wf > reports/walkforward_results.md
 
 Data lives in `data/` (override with `HL_SCALPER_DATA_DIR`); run outputs in `reports/runs/`.
 Both are git-ignored.
+
+## Order-flow research (phase 3)
+
+```bash
+python -c "from hl_scalper.data.binance_flow import fetch_range; fetch_range('2026-09-05','2026-12-05', workers=2)"
+hl-scalper walkforward --dataset flow --train-days 30 --test-days 7 \
+    --fees perpx,perpx_ref,hl,zero --modes taker,maker --rr 3 --out reports/runs/micro_rr3
+python scripts/make_micro_report.py reports/runs/micro_rr3
+```
+
+`--rr` other than 3 is a sensitivity only (the trading rule is 3:1).
+
+## Hyperliquid WebSocket recorder
+
+```bash
+deploy/run_recorder.sh                      # starts in background (setsid nohup) unless already running
+.venv/bin/python -m hl_scalper.live.health  # exit 0 = healthy; shows per-channel message age and file sizes
+```
+
+Writes `data/hl_ws/<COIN>/<UTC-day>/<channel>.jsonl.gz` (one JSON line per message: `{"rx": recv_ts, "m": raw}`;
+multi-member gzip, flushed every 5 s, new folder each UTC day), status in `data/hl_ws/status.json`, log in
+`data/hl_ws/recorder.log`. One connection, app-level ping every 20 s, reconnect with exponential backoff + jitter
+(max 300 s), 45 s stale-feed watchdog. Hyperliquid allows ~15 WS connections per IP; on a shared IP you will see
+`1008 Cannot open more than 15 connections` and the recorder backs off and retries. For a dedicated host use
+`deploy/Dockerfile` (`docker run -v /srv/hl-data:/data ...`) or `deploy/hl-recorder.service` (systemd). Read-only
+public data — no keys needed.
 
 ## Backtest model
 

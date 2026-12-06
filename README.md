@@ -1,0 +1,69 @@
+# hl_scalper
+
+Research toolkit (and, later, the execution bot) for short-term BTC perpetual scalping on
+**Hyperliquid**, traded through the **PerpX / matriix** API (`app.matriix.ir`) for now, with
+direct Hyperliquid API as a later option.
+
+Status: **research phase — no live trading code, no keys.** Nothing in this repo signs or
+sends orders.
+
+## What's here
+
+| Area | Path | Notes |
+|---|---|---|
+| Data loader/recorder | `src/hl_scalper/data/` | Binance USD-M BTCUSDT 1m archive (data.binance.vision) as a price proxy; Hyperliquid `candleSnapshot` (last 5000 bars) recorder; parquet store in `data/` (git-ignored) |
+| Backtester | `src/hl_scalper/backtest/` | Event-driven, one position at a time, entry with attached TP/SL at exactly 3:1, conservative intrabar fills, 20x isolated, risk manager, fee schemes |
+| Signals | `src/hl_scalper/signals/` | squeeze breakout, taker-flow momentum, mean reversion, stop-run fade, session breakout, random baseline |
+| ML meta-labeler | `src/hl_scalper/research/meta.py` | gradient boosting on triple-barrier labels, trained inside each fold |
+| Walk-forward | `src/hl_scalper/research/walkforward.py` | 120-day train → 30-day test, rolled monthly; OOS only |
+| Docs | `docs/research-plan.md`, `reports/walkforward_results.md` | API/fee research, results |
+| Tests | `tests/` | engine fill rules, risk rules, sizing, no-look-ahead, store |
+
+## Quick start
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+pytest -q
+
+hl-scalper data-bootstrap --start 2025-01-01          # ~1M 1m bars, ~2 min
+hl-scalper data-update                                 # append recent days + try Hyperliquid
+hl-scalper backtest --strategy mean_reversion --fee hl --exec-mode taker \
+    --params '{"n":120,"z":3.5,"k":6.0,"er_max":0.3}' --no-halt
+hl-scalper walkforward --fees perpx,perpx_ref,hl,zero --modes taker,maker,fast --out reports/runs/wf
+python scripts/make_report.py reports/runs/wf > reports/walkforward_results.md
+```
+
+Data lives in `data/` (override with `HL_SCALPER_DATA_DIR`); run outputs in `reports/runs/`.
+Both are git-ignored.
+
+## Backtest model
+
+- Signal from bar *t* (data up to its close) → order from bar *t+1*. Entry + TP + SL are one
+  unit (Hyperliquid `normalTpsl`): TP = entry ± 3 × SL distance.
+- Execution modes: `taker` (entry at next open + slippage, TP/SL as market triggers),
+  `maker` (post-only entry at signal close, filled only on trade-through within 3 bars; limit TP),
+  `fast` (taker with a 45-minute time stop).
+- Conservative intrabar: SL wins when SL and TP are both inside a bar; a bar that opens through
+  the stop fills at the open; no TP on the bar a maker entry fills; slippage 0.5 bp per taker
+  fill + 1 bp extra on stops; time stop 240 bars by default.
+- Sizing/risk (plan §5): 0.5% equity at the stop, size step 0.00001 BTC, min notional $10,
+  notional ≤ 5× equity, 20x isolated, SL within 0.25–1.0%, liquidation distance ≥ 3× SL,
+  one position, −8R daily stop, 2-bar cooldown after a loss, 30-min pause after 6 straight
+  losses, day stop after 10, −10% weekly stop, optional −20% drawdown halt.
+- Fee schemes (`backtest/fees.py`): `perpx` 0.145%/0.115%, `perpx_ref` 0.120%/0.090%,
+  `hl` 0.045%/0.015% (taker/maker), `zero` for diagnostics.
+- Not modelled: funding (0.00125%/h baseline — negligible at these holds), HL vs Binance basis,
+  queue position, latency. Prices are a Binance proxy, not Hyperliquid prints.
+
+## Current results (v1)
+
+Out-of-sample walk-forward on 23 months of 1m data: **no strategy is profitable after fees
+under PerpX or HL-direct fees, and none show a meaningful raw edge even at zero fees.** See
+`reports/FINDINGS.md` and `reports/walkforward_results.md`.
+
+## Security
+
+No secrets belong in this repo. The future executor will read the PerpX API key id / API-wallet
+private key from environment variables or a secret store (`.env*`, `secrets/`, `*.key` are
+git-ignored). The API wallet can trade but cannot withdraw.

@@ -5,3 +5,4 @@ requests>=2.31
 scikit-learn>=1.4
 numba>=0.59
 pytest>=8
+tabulate>=0.9

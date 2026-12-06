@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hl_scalper"
+version = "0.1.0"
+description = "BTC perp scalping research + bot for Hyperliquid / PerpX (matriix)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "pyarrow>=15",
+  "requests>=2.31",
+  "scikit-learn>=1.4",
+  "numba>=0.59",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "tabulate>=0.9"]
+
+[project.scripts]
+hl-scalper = "hl_scalper.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

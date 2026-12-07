@@ -143,6 +143,14 @@ class Trader:
             self.j.equity_point(self.rm.equity + (self.status(now)["unrealized_pnl"] or 0.0))
         self.persist()
 
+    def merge_history(self, hist: pd.DataFrame):
+        """Fill holes with authoritative exchange candles for minutes already in the past (no decisions)."""
+        if hist.empty or self.bars.empty:
+            return
+        h = hist[["open", "high", "low", "close", "volume"]].astype("float64")
+        h = h[h.index <= self.bars.index[-1]]
+        self.bars = h.combine_first(self.bars).sort_index().iloc[-KEEP_BARS:]
+
     # ---------------------------------------------------------------- decisions
     def data_health(self, now: float) -> tuple[bool, str]:
         if len(self.bars) < 3500:
@@ -274,7 +282,11 @@ async def run(args):
                 new = pd.DataFrame()
                 try:
                     gap = int((now - tr.bars.index[-1].value / 1e9) // 60) if len(tr.bars) else 5000
-                    df = await asyncio.to_thread(hl_candles, "BTC", min(5000, max(30, gap + 10)))  # backfill gaps
+                    full = now - state.get("last_full", 0) > 3600  # hourly: re-sync the whole window from HL
+                    df = await asyncio.to_thread(hl_candles, "BTC", 5000 if full else min(5000, max(30, gap + 10)))
+                    if full:
+                        tr.merge_history(df)
+                        state["last_full"] = now
                     new = df[df.index > (tr.bars.index[-1] if len(tr.bars) else df.index[0] - pd.Timedelta(minutes=1))]
                     tr.bar_source = "hyperliquid candleSnapshot"
                     rest_fail = 0

@@ -182,3 +182,12 @@ def test_trader_accepts_integer_bars_and_tick_fallback(tmp_path, df):
     assert len(tr.pending_tick_bars) == 1 and tr.pending_tick_bars[0]["close"] == 50_000
     tr.on_bars(pd.DataFrame(tr.pending_tick_bars).set_index("time"), now=t0 / 1000 + 125)
     assert tr.bars.index[-1] == last + pd.Timedelta(minutes=1)
+
+
+def test_merge_history_fills_holes(tmp_path, df):
+    tr = make_trader(tmp_path)
+    bars = df.iloc[:4000]
+    holey = bars.drop(bars.index[3900:3950])
+    tr.on_bars(holey, now=bars.index[-1].value / 1e9 + 65)
+    tr.merge_history(bars)
+    assert len(tr.bars) == 4000 and tr.data_health(bars.index[-1].value / 1e9 + 65)[0]

@@ -1,0 +1,22 @@
+# systemd unit for the monitoring dashboard (binds 127.0.0.1:8050; reach it via an SSH tunnel or a TLS reverse proxy).
+# Install: sudo cp deploy/hl-dashboard.service /etc/systemd/system/ && sudo systemctl enable --now hl-dashboard
+[Unit]
+Description=hl_scalper monitoring dashboard
+After=network-online.target
+
+[Service]
+Type=simple
+User=hlrec
+WorkingDirectory=/opt/hl_scalper
+Environment=HL_SCALPER_DATA_DIR=/srv/hl-data
+# Environment=DASHBOARD_TOKEN=change-me   # required as ?token=... if you expose it beyond localhost
+ExecStart=/opt/hl_scalper/.venv/bin/python -m hl_scalper.dashboard --data-dir /srv/hl-data --host 127.0.0.1 --port 8050
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadOnlyPaths=/srv/hl-data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

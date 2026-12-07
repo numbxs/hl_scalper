@@ -1,0 +1,27 @@
+# Recorder + paper trader + dashboard on a VPS (outside restricted regions; check the venue's terms yourself).
+#   cd <repo> && docker compose -f deploy/docker-compose.yml up -d --build
+#   dashboard: ssh -L 8050:127.0.0.1:8050 you@vps  then open http://localhost:8050
+# Live trading stays OFF unless HL_SCALPER_LIVE_TRADING=1 *and* --live *and* keys are provided via an
+# env file that is NOT in git (e.g. /etc/hl_scalper/secrets.env, chmod 600).
+services:
+  recorder:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    image: hl-scalper
+    restart: unless-stopped
+    volumes: ["/srv/hl-data:/data"]
+  paper:
+    image: hl-scalper
+    restart: unless-stopped
+    depends_on: [recorder]
+    environment: {HL_SCALPER_DATA_DIR: /data, OMP_NUM_THREADS: "1"}
+    volumes: ["/srv/hl-data:/data"]
+    command: ["python", "-m", "hl_scalper.live.paper", "--data-dir", "/data", "--ticks", "ws"]
+    # env_file: [/etc/hl_scalper/secrets.env]   # only when the live executor is implemented and approved
+  dashboard:
+    image: hl-scalper
+    restart: unless-stopped
+    depends_on: [paper]
+    environment: {HL_SCALPER_DATA_DIR: /data}
+    volumes: ["/srv/hl-data:/data:ro"]
+    ports: ["127.0.0.1:8050:8050"]
+    command: ["python", "-m", "hl_scalper.dashboard", "--data-dir", "/data", "--host", "0.0.0.0", "--port", "8050"]

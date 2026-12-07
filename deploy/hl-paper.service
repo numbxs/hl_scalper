@@ -1,0 +1,28 @@
+# systemd unit for the book-system paper trader.
+# Install: sudo cp deploy/hl-paper.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now hl-paper && journalctl -u hl-paper -f
+# Repo at /opt/hl_scalper (venv .venv), data in /srv/hl-data. On a VPS use --ticks ws (own websocket).
+[Unit]
+Description=hl_scalper book-system paper trader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hlrec
+WorkingDirectory=/opt/hl_scalper
+Environment=HL_SCALPER_DATA_DIR=/srv/hl-data
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=1
+# Secrets (only for the future live executor) go in a root-owned 0600 file outside the repo:
+# EnvironmentFile=-/etc/hl_scalper/secrets.env
+ExecStart=/opt/hl_scalper/.venv/bin/python -m hl_scalper.live.paper --data-dir /srv/hl-data --ticks ws
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/hl-data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

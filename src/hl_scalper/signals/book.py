@@ -51,7 +51,7 @@ def resample(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
     """OHLCV bars of ``minutes`` from 1m bars, labelled by bar start."""
     rule = f"{minutes}min"
     agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-    out = df[list(agg)].resample(rule, label="left", closed="left").agg(agg)
+    out = df[list(agg)].astype("float64").resample(rule, label="left", closed="left").agg(agg)
     return out.dropna(subset=["close"])
 
 

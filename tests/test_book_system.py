@@ -168,3 +168,17 @@ def test_bar_builder_and_gzip_tail(tmp_path):
         fh.write(whole[10:])
     lines = tail.read_new()
     assert len(lines) == 1 and normalise(json.loads(lines[0])["m"])[0]["px"] == 1.0
+
+
+def test_trader_accepts_integer_bars_and_tick_fallback(tmp_path, df):
+    tr = make_trader(tmp_path)
+    bars = df.iloc[:4000].round(0).astype("int64")  # e.g. integer prices from an exchange feed
+    tr.on_bars(bars, now=bars.index[-1].value / 1e9 + 65)
+    assert tr.bars["close"].dtype == "float64"
+    last = tr.bars.index[-1]
+    t0 = int((last + pd.Timedelta(minutes=1)).value // 1_000_000)
+    tr.on_trade(t0 + 1000, 50_000, 0.1)
+    tr.on_trade(t0 + 61_000, 50_010, 0.1)  # next minute closes the first one
+    assert len(tr.pending_tick_bars) == 1 and tr.pending_tick_bars[0]["close"] == 50_000
+    tr.on_bars(pd.DataFrame(tr.pending_tick_bars).set_index("time"), now=t0 / 1000 + 125)
+    assert tr.bars.index[-1] == last + pd.Timedelta(minutes=1)

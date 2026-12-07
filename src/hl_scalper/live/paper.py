@@ -64,6 +64,7 @@ class Trader:
         self.last_tick_wall = 0.0
         self.tick_minutes: set[int] = set()
         self.tick_bars = BarBuilder()
+        self.pending_tick_bars: list[dict] = []  # closed bars built from prints (fallback when REST candles fail)
         self.last_eval: dict | None = None
         self.bar_source = ""
         self.started = time.time()
@@ -105,7 +106,8 @@ class Trader:
 
     def on_trade(self, t_ms: int, px: float, sz: float, side=None, tid=None, wall: float | None = None):
         self.last_px, self.last_tick_wall = px, wall or time.time()
-        self.tick_bars.on_trade(t_ms, px, sz, side, tid)
+        self.pending_tick_bars.extend(self.tick_bars.on_trade(t_ms, px, sz, side, tid))
+        del self.pending_tick_bars[:-120]
         m = t_ms // 60_000
         self.tick_minutes.add(m)
         if len(self.tick_minutes) > 5000:
@@ -121,7 +123,8 @@ class Trader:
         new = new[~new.index.isin(self.bars.index)] if len(self.bars) else new
         if new.empty:
             return
-        self.bars = pd.concat([self.bars, new[["open", "high", "low", "close", "volume"]]]).sort_index().iloc[-KEEP_BARS:]
+        add = new[["open", "high", "low", "close", "volume"]].astype("float64")
+        self.bars = (add if self.bars.empty else pd.concat([self.bars, add])).sort_index().iloc[-KEEP_BARS:]
         for ts, b in new.iterrows():
             m = int(ts.value // 60_000_000_000)
             if self.pos and m > self.pos.entry_minute:
@@ -248,9 +251,23 @@ async def run(args):
                 j.event("feed_error", e["error"])
 
     async def bars_loop():
-        done_min = int(time.time() // 60) - 1
-        rest_fail = 0
         while not stop.is_set():
+            try:
+                await bar_step()
+            except Exception as e:  # noqa: BLE001 — never let the bar loop die silently
+                log.exception("bar loop error")
+                j.event("error", f"bar loop: {type(e).__name__}: {str(e)[:300]}")
+                await asyncio.sleep(5)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+
+    state = {"done_min": int(time.time() // 60) - 1, "rest_fail": 0}
+
+    async def bar_step():
+        done_min, rest_fail = state["done_min"], state["rest_fail"]
+        if True:
             now = time.time()
             cur = int(now // 60)
             if cur - 1 > done_min and now % 60 >= 4:
@@ -263,7 +280,8 @@ async def run(args):
                     rest_fail = 0
                 except Exception as e:  # noqa: BLE001
                     rest_fail += 1
-                    tb = tr.tick_bars.on_clock(now)
+                    tb = tr.pending_tick_bars + tr.tick_bars.on_clock(now)
+                    tr.pending_tick_bars = []
                     if tb:
                         new = pd.DataFrame(tb).set_index("time")
                         tr.bar_source = "built from HL trade prints"
@@ -273,15 +291,22 @@ async def run(args):
                     new = new[new.index < pd.Timestamp(cur * 60, unit="s", tz="UTC")]  # closed bars only
                     tr.on_bars(new, now)
                 done_min = cur - 1
+            state["done_min"], state["rest_fail"] = done_min, rest_fail
             tmp = status_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(tr.status(now), default=str, indent=1))
             tmp.replace(status_path)
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=1.0)
-            except asyncio.TimeoutError:
-                pass
 
-    tasks = [asyncio.create_task(bars_loop()), asyncio.create_task(ticks())]
+    async def ticks_forever():
+        while not stop.is_set():
+            try:
+                await ticks()
+                return
+            except Exception as e:  # noqa: BLE001
+                log.exception("tick feed error")
+                j.event("error", f"tick feed: {type(e).__name__}: {str(e)[:300]}")
+                await asyncio.sleep(5)
+
+    tasks = [asyncio.create_task(bars_loop()), asyncio.create_task(ticks_forever())]
     await stop.wait()
     for t in tasks:
         t.cancel()

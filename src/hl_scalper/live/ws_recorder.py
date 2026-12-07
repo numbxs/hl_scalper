@@ -109,7 +109,7 @@ class Recorder:
             self.state, self.connected_since = "connected", time.time()
             self.connects += 1
             log.info("connected; subscribed %s", self.subs)
-            last_rx = time.time()
+            last_rx = time.time()  # last *data* message (not pong)
 
             async def pinger():
                 while True:
@@ -126,7 +126,6 @@ class Recorder:
                     except asyncio.TimeoutError:
                         raise TimeoutError(f"no message for {self.stale_s}s")
                     now = time.time()
-                    last_rx = now
                     if ping_task.done() and ping_task.exception():
                         raise ping_task.exception()
                     try:
@@ -135,7 +134,8 @@ class Recorder:
                         ch = "unparsed"
                     if ch in ("pong", "subscriptionResponse"):
                         self.counts[ch] += 1
-                        continue
+                        continue  # pongs do NOT count as data: the server may keep ponging while the feed stalls
+                    last_rx = now
                     if ch == "error":
                         log.warning("server error: %s", raw[:300])
                     self.counts[ch] += 1

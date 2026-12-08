@@ -278,8 +278,9 @@ async def run(args):
         if True:
             now = time.time()
             cur = int(now // 60)
-            if cur - 1 > done_min and now % 60 >= 4:
+            if cur - 1 > done_min and now % 60 >= 4 and now >= state.get("retry_at", 0):
                 new = pd.DataFrame()
+                got = False
                 try:
                     gap = int((now - tr.bars.index[-1].value / 1e9) // 60) if len(tr.bars) else 5000
                     full = now - state.get("last_full", 0) > 3600  # hourly: re-sync the whole window from HL
@@ -290,6 +291,7 @@ async def run(args):
                     new = df[df.index > (tr.bars.index[-1] if len(tr.bars) else df.index[0] - pd.Timedelta(minutes=1))]
                     tr.bar_source = "hyperliquid candleSnapshot"
                     rest_fail = 0
+                    got = True
                 except Exception as e:  # noqa: BLE001
                     rest_fail += 1
                     tb = tr.pending_tick_bars + tr.tick_bars.on_clock(now)
@@ -297,12 +299,16 @@ async def run(args):
                     if tb:
                         new = pd.DataFrame(tb).set_index("time")
                         tr.bar_source = "built from HL trade prints"
+                        got = True
                     if rest_fail in (1, 10) or rest_fail % 60 == 0:
                         j.event("bars_rest_error", f"{type(e).__name__}: {str(e)[:150]} (x{rest_fail})")
                 if len(new):
                     new = new[new.index < pd.Timestamp(cur * 60, unit="s", tz="UTC")]  # closed bars only
                     tr.on_bars(new, now)
-                done_min = cur - 1
+                if got or now % 60 >= 50:   # REST refused and no prints: retry every 10 s within the minute
+                    done_min = cur - 1
+                else:
+                    state["retry_at"] = now + 10
             state["done_min"], state["rest_fail"] = done_min, rest_fail
             tmp = status_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(tr.status(now), default=str, indent=1))

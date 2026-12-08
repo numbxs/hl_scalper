@@ -77,7 +77,30 @@ def specs() -> dict[str, ExperimentSpec]:
     }
 
 
+HOLDOUT = "data/binance_um_BTCUSDT_1m_holdout_2022_2024.parquet"
+
+
+def holdout_spec() -> ExperimentSpec:
+    """H7: pre-registered replication on data never used before (Binance 1m 2022-01 .. 2024-12) of every
+    price-only phase-1 variant with HL net expectancy >= +0.10R and cost-stress >= 0 in the 2025-26 OOS.
+    Parameters unchanged. (Funding-based variants need funding history for 2022-24 and are left for later.)"""
+    return ExperimentSpec(
+        "H7_holdout_2022_2024", "replication",
+        "Phase-1 near-gate candidates keep a positive net expectancy on an untouched 3-year period (2022 bear, 2023 recovery, 2024 bull).",
+        [Variant("book_1h_4h", lambda d: book_signals(d, B60), X60),
+         Variant("atr2_1h_4h", lambda d: P.book_atr_adx(d, B60, 2.0, None), X60),
+         Variant("adx20_1h_4h", lambda d: P.book_atr_adx(d, B60, None, 20.0), X60),
+         Variant("atr2_adx20_1h_4h", lambda d: P.book_atr_adx(d, B60, 2.0, 20.0), X60),
+         Variant("book_1h_4h_weekdays", lambda d: P.session_filter(book_signals(d, B60), None, True), X60),
+         Variant("book_1h_4h_eu_us", lambda d: P.session_filter(book_signals(d, B60), (7, 17)), X60)])
+
+
 def run_one(key: str):
+    if key == "h":
+        df = pd.read_parquet(HOLDOUT)
+        res = run_experiment(holdout_spec(), df)
+        cols = ["variant", "fee_model", "trades", "trades_per_day", "exp_r", "t_stat", "pos_fold_frac", "regimes_pos", "max_dd_pct", "stress_exp_r", "passed"]
+        return key, res[cols].round(3).to_string(index=False)
     df = store.load(store.store_path("binance_um", "BTCUSDT"))
     sp = specs()[key]
     res = run_experiment(sp, df)
@@ -86,7 +109,7 @@ def run_one(key: str):
 
 
 if __name__ == "__main__":
-    keys = sys.argv[1:] or list(specs())
+    keys = sys.argv[1:] or list(specs())  # "h" = holdout replication (run explicitly)
     with ProcessPoolExecutor(max_workers=min(6, len(keys))) as ex:
         for k, txt in ex.map(run_one, keys):
             print(f"== {k}\n{txt}", flush=True)

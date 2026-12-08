@@ -1,0 +1,25 @@
+from hl_scalper.journal import Journal
+from hl_scalper.live.ws_recorder import next_backoff
+from hl_scalper.ops import paper_stats
+
+
+def test_backoff_fast_after_stall_exponential_on_failures():
+    assert next_backoff(300, True) == 3.0            # data then stall -> reconnect quickly
+    b = 0.0
+    seq = []
+    for _ in range(8):
+        b = next_backoff(b, False, 120)
+        seq.append(b)
+    assert seq[:4] == [5, 10, 20, 40] and seq[-1] == 120
+
+
+def test_paper_stats_line(tmp_path):
+    j = Journal(tmp_path / "journal_paper.sqlite")
+    eq = 100.0
+    for r in (-1.3, 2.7, -1.3):
+        tid = j.open_trade(mode="paper", system="t", setup="pullback", side=1, signal_time=None, entry_time="x",
+                           entry=1, sl_px=0.99, tp_px=1.03, size=1, notional=1, risk_usd=0.5)
+        eq += r * 0.5
+        j.close_trade(tid, exit_time="y", exit=1, reason="sl", pnl=r * 0.5, fee=0.1, r=r, equity_after=eq)
+    line = paper_stats(tmp_path, {"risk": {"equity": eq, "day_r": 0.1}})
+    assert "trades=3" in line and "netR=0.10" in line and "win=33%" in line and "maxDD=-0.7%" in line

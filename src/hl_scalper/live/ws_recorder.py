@@ -61,6 +61,15 @@ class DailyGzipSink:
         self.buf.clear()
 
 
+def next_backoff(prev: float, session_had_data: bool, max_backoff: float = 300.0) -> float:
+    """Reconnect delay. A session that delivered data and then stalled (the usual failure on a shared IP)
+    reconnects after ~3 s; repeated failures to get any data (e.g. the 15-connection cap) back off
+    exponentially 5, 10, 20 ... up to ``max_backoff``."""
+    if session_had_data:
+        return 3.0
+    return min(max_backoff, max(5.0, prev * 2))
+
+
 class Recorder:
     def __init__(self, data_dir: Path, coin: str = "BTC", subs=DEFAULT_SUBS, url: str = URL,
                  flush_s: float = 5.0, stale_s: float = 45.0, ping_s: float = 20.0, max_backoff: float = 300.0):
@@ -76,6 +85,7 @@ class Recorder:
         self.connected_since = None
         self.started = time.time()
         self._stop = asyncio.Event()
+        self._session_msgs = 0
 
     # ---- status -------------------------------------------------------------
     def write_status(self):
@@ -136,6 +146,7 @@ class Recorder:
                         self.counts[ch] += 1
                         continue  # pongs do NOT count as data: the server may keep ponging while the feed stalls
                     last_rx = now
+                    self._session_msgs += 1
                     if ch == "error":
                         log.warning("server error: %s", raw[:300])
                     self.counts[ch] += 1
@@ -146,8 +157,9 @@ class Recorder:
 
     async def run(self):
         flusher = asyncio.create_task(self._flusher())
-        backoff = 5.0
+        backoff = 0.0
         while not self._stop.is_set():
+            self._session_msgs = 0
             try:
                 self.state = "connecting"
                 await self._session()
@@ -155,16 +167,13 @@ class Recorder:
                 self.last_error = f"{datetime.now(timezone.utc).isoformat()} {type(e).__name__}: {str(e)[:200]}"
                 log.warning("session ended: %s", self.last_error)
             self.state, self.connected_since = "backoff", None
-            if self.connected_since is None and self.counts:
-                pass
-            # reset backoff after a healthy session (> 5 min)
-            wait = min(self.max_backoff, backoff) * (0.8 + 0.4 * random.random())
+            backoff = next_backoff(backoff, self._session_msgs > 0, self.max_backoff)
+            wait = backoff * (0.8 + 0.4 * random.random())
             self.write_status()
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=wait)
             except asyncio.TimeoutError:
                 pass
-            backoff = 5.0 if self._healthy_recently() else min(self.max_backoff, backoff * 2)
         self.sink.flush()
         self.state = "stopped"
         self.write_status()

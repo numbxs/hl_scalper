@@ -12,7 +12,7 @@ Conservative intrabar rules:
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter  # noqa: F401
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,10 +39,7 @@ def round_px(px: float, sig: int = 5) -> float:
     return round(px, digits)
 
 
-def liq_distance(leverage: int, mmr: float, side: int) -> float:
-    """Isolated-margin liquidation distance as a fraction of entry (HL formula, fees ignored)."""
-    margin_avail = 1.0 / leverage - mmr
-    return margin_avail / (1 - mmr * side)
+from ..risk.manager import liq_distance  # noqa: E402  (re-exported for backwards compatibility)
 
 
 def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
@@ -58,62 +55,29 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
     l = df["low"].to_numpy(); c = df["close"].to_numpy()
     sig = signals["signal"].to_numpy()
     slp = signals["sl_pct"].to_numpy()
-    days = (idx.as_unit("ns").asi8 // 86_400_000_000_000).astype(np.int64)         # UTC day number
-    weeks = ((days + 3) // 7).astype(np.int64)                       # ISO week (Mon start)
     minutes = idx.as_unit("ns").asi8 // 60_000_000_000
 
-    equity = initial_equity if initial_equity is not None else risk.initial_equity
-    peak = equity
-    halted = False
-    rej: Counter = Counter()
+    from ..risk.manager import RiskManager
+    rm = RiskManager(risk, equity=initial_equity, size_step=exec_cfg.size_step, min_notional=exec_cfg.min_notional)
     trades: list[dict] = []
     slip = exec_cfg.slippage_bps / 1e4
     sl_slip = slip + exec_cfg.sl_extra_slippage_bps / 1e4
-
-    day_r: dict[int, float] = {}
-    day_stopped: set[int] = set()
-    week_start_eq: dict[int, float] = {}
-    week_stopped: set[int] = set()
-    consec = 0
-    consec_day = None
-    pause_until_min = -1
-    next_free = i0  # first bar index at which a new signal may be evaluated
+    next_free = i0  # first bar index at which a new signal may be evaluated (one position at a time)
 
     cand = np.flatnonzero(sig[i0:i1] != 0) + i0
     for t in cand:
-        if halted:
+        if rm.s.halted:
             break
         if t < next_free or t + 1 >= i1:
             continue
         j = t + 1
-        d = days[j]; w = weeks[j]
-        week_start_eq.setdefault(w, equity)
-        if consec_day is not None and d != consec_day:
-            consec = 0  # consecutive-loss counter restarts each UTC day
-        if d in day_stopped:
-            rej["daily_stop"] += 1; continue
-        if w in week_stopped:
-            rej["weekly_stop"] += 1; continue
-        if minutes[j] < pause_until_min:
-            rej["pause"] += 1; continue
-
         side = int(np.sign(sig[t]))
         sl = float(slp[t])
-        if not (risk.sl_min - 1e-12 <= sl <= risk.sl_max + 1e-12) or not np.isfinite(sl):
-            rej["sl_out_of_range"] += 1; continue
-        if liq_distance(risk.leverage, risk.maint_margin_rate, side) < risk.liq_mult * sl:
-            rej["liq_too_close"] += 1; continue
-
-        # --- sizing at signal time (uses close[t]) ---
-        ref = c[t]
-        risk_amt = equity * risk.risk_per_trade
-        size = math.floor(risk_amt / (ref * sl) / exec_cfg.size_step + 1e-9) * exec_cfg.size_step
-        cap = min(risk.max_notional_mult, risk.leverage) * equity
-        if size * ref > cap:
-            size = math.floor(cap / ref / exec_cfg.size_step + 1e-9) * exec_cfg.size_step
-            rej["capped_notional"] += 1  # informational, trade still taken
-        if size * ref < exec_cfg.min_notional:
-            rej["below_min_notional"] += 1; continue
+        ref = c[t]  # sizing at signal time (uses close[t])
+        dec = rm.check_entry(int(minutes[t]), int(minutes[j]), side, ref, sl)
+        if not dec.ok:
+            continue
+        size = dec.size
 
         # --- entry ---
         if exec_cfg.entry_mode == "taker":
@@ -128,7 +92,7 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
                 if (side == 1 and l[k] < limit) or (side == -1 and h[k] > limit):
                     k0 = k; break
             if k0 < 0:
-                rej["maker_not_filled"] += 1
+                rm.rejections["maker_not_filled"] += 1
                 next_free = min(j + exec_cfg.maker_ttl_bars, i1) - 1
                 continue
             entry = limit
@@ -182,33 +146,9 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
         pnl = gross - fee
         risk_actual = size * abs(entry - sl_px)
         r_mult = pnl / risk_actual if risk_actual > 0 else 0.0
-        equity += pnl
-        peak = max(peak, equity)
-
-        xd = days[exit_k]
-        day_r[xd] = day_r.get(xd, 0.0) + r_mult
-        if day_r[xd] <= risk.daily_stop_r:
-            day_stopped.add(xd)
-        if pnl < 0:
-            consec = consec + 1 if consec_day == xd else 1
-            consec_day = xd
-            if consec >= risk.stop_day_after_consec_losses:
-                day_stopped.add(xd)
-            elif risk.pause_after_consec_losses and consec % risk.pause_after_consec_losses == 0:
-                pause_until_min = minutes[exit_k] + risk.pause_minutes
-            next_free = exit_k + risk.cooldown_bars_after_loss
-        else:
-            consec = 0
-            next_free = exit_k
-        wk = weeks[exit_k]
-        if risk.weekly_stop_pct is not None:
-            ws = week_start_eq.setdefault(wk, equity - pnl)
-            if (equity - ws) / ws <= risk.weekly_stop_pct:
-                week_stopped.add(wk)
-        if risk.max_dd_halt is not None and equity <= peak * (1 - risk.max_dd_halt):
-            halted = True
-        if equity <= 0:
-            halted = True
+        rm.on_close(int(minutes[exit_k]), pnl, r_mult)
+        equity = rm.equity
+        next_free = exit_k
 
         trades.append({
             "signal_time": idx[t], "entry_time": idx[k0], "exit_time": idx[exit_k],
@@ -223,5 +163,5 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
     start_eq = initial_equity if initial_equity is not None else risk.initial_equity
     n_days = max((idx[i1 - 1] - idx[i0]).total_seconds() / 86400, 1e-9) if i1 > i0 else 1e-9
     m = compute_metrics(tdf, start_eq, n_days)
-    m["halted"] = halted
-    return BacktestResult(tdf, m, rej, equity)
+    m["halted"] = rm.s.halted
+    return BacktestResult(tdf, m, rm.rejections, rm.equity)

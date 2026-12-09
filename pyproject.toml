@@ -16,6 +16,8 @@ dependencies = [
   "scikit-learn>=1.4",
   "numba>=0.59",
   "websockets>=12",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
 ]
 
 [project.optional-dependencies]

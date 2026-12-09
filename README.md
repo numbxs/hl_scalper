@@ -4,8 +4,8 @@ Research toolkit (and, later, the execution bot) for short-term BTC perpetual sc
 **Hyperliquid**, traded through the **PerpX / matriix** API (`app.matriix.ir`) for now, with
 direct Hyperliquid API as a later option.
 
-Status: **research phase — no live trading code, no keys.** Nothing in this repo signs or
-sends orders.
+Status: **paper trading** the rule-based "book system" (docs/trading-system.md). Nothing in this repo
+signs or sends real orders; the live executor is a stub that is OFF by default and reads keys from env only.
 
 ## What's here
 
@@ -19,6 +19,8 @@ sends orders.
 | Order-flow data | `src/hl_scalper/data/binance_flow.py` | Binance aggTrades/bookDepth/metrics → 1m flow bars (CVD, imbalance, large trades, sweeps, depth, OI) |
 | Micro signals | `src/hl_scalper/signals/micro.py` | burst follow, sweep fade, OBI+flow, CVD divergence, OI momentum, `meta_micro` |
 | Live HL recorder | `src/hl_scalper/live/`, `deploy/` | Hyperliquid WS recorder (l2Book, trades, bbo, activeAssetCtx) + health check; Dockerfile / systemd unit |
+| Book system | `src/hl_scalper/signals/book.py`, `risk/`, `journal.py` | MTF trend + pullback/breakout, structure stops; RiskManager shared by backtest and live; SQLite journal |
+| Paper / dashboard | `src/hl_scalper/live/paper.py`, `live/execution.py`, `dashboard/` | paper trader with swappable executor (matriix stub OFF), FastAPI dashboard |
 | Docs | `docs/research-plan.md`, `reports/walkforward_results.md` | API/fee research, results |
 | Tests | `tests/` | engine fill rules, risk rules, sizing, no-look-ahead, store |
 
@@ -39,6 +41,21 @@ python scripts/make_report.py reports/runs/wf > reports/walkforward_results.md
 
 Data lives in `data/` (override with `HL_SCALPER_DATA_DIR`); run outputs in `reports/runs/`.
 Both are git-ignored.
+
+## Book system: paper trader + dashboard (phase 4)
+
+Spec: `docs/trading-system.md` (Murphy trend/pullback/breakout rules, Tharp components & sizing, Douglas
+execution discipline). Results: `reports/book_system_results.md`.
+
+```bash
+OMP_NUM_THREADS=1 python scripts/book_backtest.py                # backtest + walk-forward, PerpX/HL fees
+deploy/run_paper.sh recorder                                     # paper trader + dashboard in background (this box)
+deploy/run_paper.sh ws                                           # same on a VPS (own Hyperliquid websocket)
+open http://127.0.0.1:8050                                       # dashboard
+```
+
+Paper journal: `data/journal_paper.sqlite`; status: `data/paper_status.json`; logs `data/paper.log`,
+`data/dashboard.log`. VPS: `deploy/docker-compose.yml` or `deploy/hl-paper.service` + `deploy/hl-dashboard.service`.
 
 ## Order-flow research (phase 3)
 

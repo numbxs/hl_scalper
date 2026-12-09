@@ -35,16 +35,17 @@ Paper trading (≥ 4 weeks, ≥ 30 trades, live slippage within 1.5× the model)
 | H4b | Premium/basis z mean reversion | rejected | −0.54 / −0.28 (64) | — |
 | H4c | Book 1h/4h with crowded-funding filter | rejected | −0.14 / +0.16 (123) — same as H1b | — |
 | H4d | OI + price trend (4h) | rejected (too few) | 9 trades | needs HL OI history |
-| H5a | Weekday-only, 1h/4h | **promising (HL route only)** | +0.05 / +0.31 (93); holdout −0.14 / +0.14 (t 0.9, 136), hl_maker +0.19 (t 1.2) | H9 |
+| H5a | Weekday-only, 1h/4h | **promising (HL route only)** | +0.05 / +0.31 (93); holdout −0.14 / +0.14 (t 0.9, 136), hl_maker +0.19 (t 1.2) | H9 done (passes 1–7 on HL fees); next H14 |
 | H5b | EU/US session only | rejected | −0.11 / +0.19; holdout −0.32 / +0.02 | — |
 | H6 | Confluence (trend + funding + session) | rejected | 2of3 −0.12 / +0.18; 3of3 −0.17 / +0.13 | — |
 | H7 | Holdout replication of H1b/H3/H5 | done | only H5a kept its sign (HL fees) | — |
 | H8 | **Fee route**: HL direct (or PerpX with referral + maker-only) | idea | every edge seen so far is < PerpX's ≈0.3–0.5 R round-trip fee | blocking question for Hamed: is HL direct from a non-Iran VM possible? |
-| H9 | Weekday 1h/4h on full 2022-2026 (≈5 yr) as one pre-registered test, HL fees | idea | — | run once, no tuning; needs ≥150 trades → pooled sample |
+| H9 | Weekday 1h/4h on full 2022-2026 (≈5 yr) as one pre-registered test, HL fees | **promising (HL route only) — passes gate 1–7 on HL fees, item 8 unmet** | 2026-12-09, 55 folds: −0.02 (t −0.17) / +0.25 (t 2.12), 241; hl_maker +0.28 (t 2.33, 236); perpx_maker +0.01 (t 0.08). HL: 3/3 regimes, 64 % folds +, DD −5.5 %, stress +0.18. Both sub-periods were already seen (H5/H7) → not a fresh replication | **not promoted**; needs H14 (untouched data) and H8 (fee route) |
 | H10 | Wider stops (1–3 %) with lower leverage (≤5×), 4h/1d trend following | idea | — | needs a rule change (SL cap 1 %); sizing stays 0.5 % risk |
 | H11 | Funding carry (delta-neutral or skewed) | idea | — | different return profile (not 3:1 TP/SL) |
 | H12 | HL-native data (recorder book/trades) for microstructure signals | idea | data collection only so far | revisit after ≥ 60 days recorded |
 | H13 | Multiple-testing control: report Deflated Sharpe / Bonferroni-style t per batch | idea | ≈27 variants × 4 fee models so far | add to the runner |
+| H14 | Untouched-period replication of H9 (book 1h/4h weekdays, params unchanged) on Binance USD-M BTCUSDT 1m 2019-09 → 2021-12 | idea | — | fetch data once, run once; same sign and t ≥ 1 under HL fees satisfies gate item 8 |
 
 ## Cadence
 

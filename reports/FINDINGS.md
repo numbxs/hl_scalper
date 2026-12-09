@@ -1,3 +1,25 @@
+# H9 pooled weekday test (2026-12-09)
+
+**Run:** `scripts/run_h9.py` — one pre-registered run of H5a `book_1h_4h_weekdays` (parameters unchanged) on Binance
+USD-M BTCUSDT 1m 2022-01 → 2026-12-05 pooled; walk-forward 120 d / 30 d, 55 OOS folds 2022-05-03 → 2026-11-08
+(20 range, 19 bull, 16 bear). Report: `reports/experiments/2026-12-09_H9_pooled_weekdays_2022_2026.md`.
+
+| Fee model | Trades | Win | Net exp R | t | +folds | Regimes + | Max DD % | Stress ×1.5 R | Gate 1–7 |
+|---|---|---|---|---|---|---|---|---|---|
+| PerpX taker | 241 | 0.36 | −0.021 | −0.17 | 44 % | 1/3 | −13.1 | −0.227 | fail (exp, t, regimes, folds, stress) |
+| PerpX maker-entry | 236 | 0.35 | +0.010 | 0.08 | 47 % | 1/3 | −10.8 | −0.167 | fail (exp, t, regimes, folds, stress) |
+| HL direct taker | 241 | 0.36 | +0.254 | 2.12 | 64 % | 3/3 | −5.5 | +0.184 | **pass** |
+| HL direct maker | 236 | 0.35 | +0.284 | 2.33 | 62 % | 3/3 | −5.3 | +0.243 | **pass** |
+
+**Verdict:** first row in the index to clear gate items 1–7 — **only on Hyperliquid-direct fees**; on PerpX it is
+break-even at best and fails. It is **not promoted**: (a) gate item 8 requires an untouched period, and both
+sub-periods were already used (H5 found it, H7 checked it), so this pooled run is largely the sum of two known
+results, not new evidence; (b) the variant was chosen out of ~27 tested variants × 4 fee models, so t ≈ 2.1–2.3
+is weaker than it looks; (c) it trades ≈ 0.15/day (≈ 1 per week). Next: H14 (fresh 2019-09 → 2021-12 data,
+run once) and H8 (is an HL-direct route available?). The paper trader keeps running book 15m/1h as an ops test only.
+
+---
+
 # Phase-1 findings (2026-12-08)
 
 **Question:** is there any BTC-perp system that stays positive *after real fees, out of sample*?

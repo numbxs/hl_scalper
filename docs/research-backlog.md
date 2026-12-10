@@ -47,6 +47,39 @@ Paper trading (≥ 4 weeks, ≥ 30 trades, live slippage within 1.5× the model)
 | H13 | Multiple-testing control: report Deflated Sharpe / Bonferroni-style t per batch | idea | ≈27 variants × 4 fee models so far | add to the runner |
 | H14 | Untouched-period replication of H9 (book 1h/4h weekdays, params unchanged) on Binance USD-M BTCUSDT 1m (archive starts 2019-12-31, so 2020-01 → 2021-12) | **done — replicates on HL fees (item 8 met), low power** | 2026-12-10, 20 folds: +0.19 (t 0.49) / +0.48 (t 1.25), 27; hl_maker +0.61 (t 1.52, 26); perpx_maker +0.32 (t 0.79). Standalone fails trades/t/folds (25 % +); HL bull −0.09 | — |
 
+## Nobitex (spot + margin) — pre-registration 2026-12-10 (written before any N-run)
+
+Venue facts and sources: `docs/nobitex-venue.md`. Data: Nobitex public `/market/udf/history` hourly bars for
+BTCIRT and BTCUSDT (bars start at :30 UTC = whole Tehran hours). Code: `hl_scalper.venues.nobitex`
+(`signals.py`, `swing.py`, `costs.py`), runner `scripts/run_nobitex.py`.
+
+**Periods.** Development = first available hourly bar (not before 2020-01-01) → 2025-06-30, walked in
+consecutive 30-day OOS folds with **fixed parameters** (nothing is fitted, so every fold is out of sample).
+**Holdout = 2025-07-01 → last bar (2026-12-09), untouched**: one confirmatory run, only for rows whose
+development result has net expectancy > 0 and t ≥ 1.0. No parameter changes after seeing any result.
+
+**Costs (base fee tier — Hamed's ~$100 account stays < 100M toman / 30 d).**
+BTCIRT maker 0.25 % / taker 0.25 %; BTCUSDT maker 0.10 % / taker 0.13 %. Taker fills also pay the
+half-spread = median of the 2026-12-10 public order-book samples / 2 (data/nobitex/books.jsonl), plus 2 bp
+slippage; stop/forced exits +5 bp more. Maker = post-only limit at the signal close for one bar, fills only on
+trade-through (missed fills counted). Margin: extension fee 0.05 %/day of the delegated value, charged per
+started 8 h period and **assumed always charged** (Nobitex charges it only when the pool is full), pool share
+0.5 % of profit per extension day, liquidation at commitment ratio 1.10, leverage cap 2× (sizing is by risk,
+0.5 % of equity per 1R; spot notional ≤ 1× equity). No 20×. Cost stress = all costs × 1.5.
+
+**Gate.** The promotion gate above, unchanged in thresholds (≥ 150 dev trades, net exp ≥ +0.10 R, t ≥ 2,
+≥ 2 of 3 regimes with fold return ±5 %, > 50 % folds positive, max DD ≤ 20 %, stress exp ≥ 0), plus holdout:
+same sign and t ≥ 1.
+
+| ID | Hypothesis (parameters fixed here) | Variants (each × BTCIRT/BTCUSDT × taker/maker) | Status |
+|---|---|---|---|
+| N1 | BTC swing trend system on 1h bars with a 4h Murphy trend filter (close > EMA50, EMA20 > EMA50, EMA50 rising over 3 bars; mirror short). Entry on a 1h close with the trend: pullback-resumption (close back above EMA20(1h) after a close below it in the last 3 bars, and above the prior high) or breakout (close > prior 20-bar high); mirror for shorts. Initial stop 2 × ATR14(1h), clamped 0.5–6 %. One position at a time, time stop 336 h. | exits: `trail` = chandelier 3 × ATR14 from the best price; `partial` = 50 % at +1.5 R, stop to break-even, rest trails 3 × ATR. Modes: `spot` (longs only) vs `margin` (long + short, 2× cap) → 16 rows | pre-registered |
+| N2 | Lead-lag: Nobitex BTCUSDT / BTCIRT lags Binance (and Hyperliquid) enough to trade after costs. **Step 1 (measurement only):** lead-lag of 1m returns (Binance USD-M archive vs Nobitex 1m, last 7 days) and of sub-second mids (Nobitex public websocket vs the HL recorder), cross-correlation at lags −5…+5 and the catch-up after large reference moves. **Step 2 only if** the mean Nobitex catch-up in the 1–5 min after a ≥ 0.3 % reference 1m move exceeds the taker round trip (BTCUSDT ≈ 0.26 % fees + spread; BTCIRT ≈ 0.50 % + spread) | step 2 rule if triggered: enter taker in the reference direction at the next Nobitex bar, exit after 5 min | pre-registered |
+| N3 | H9 candidate unchanged on Nobitex costs: book 1h/4h signals (structure stop 0.25–1 %), Monday–Friday (UTC) only, fixed 3 R target, 72 h time stop | `fixed` exit; `spot` vs `margin` → 8 rows | pre-registered |
+
+Multiple testing: N1 + N3 = 24 rows; with ~24 tries, one t ≈ 2 is expected by chance, so a single pass
+without holdout replication is not a result.
+
 ## Cadence
 
 - **Daily:** `cd /workspace/trader-bot && scripts/ops_check.sh` (health + paper stats; restarts dead services).

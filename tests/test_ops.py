@@ -23,3 +23,15 @@ def test_paper_stats_line(tmp_path):
         j.close_trade(tid, exit_time="y", exit=1, reason="sl", pnl=r * 0.5, fee=0.1, r=r, equity_after=eq)
     line = paper_stats(tmp_path, {"risk": {"equity": eq, "day_r": 0.1}})
     assert "trades=3" in line and "netR=0.10" in line and "win=33%" in line and "maxDD=-0.7%" in line
+
+
+def test_kill_escalates_to_sigkill_when_term_ignored():
+    import subprocess, sys
+    from hl_scalper import ops
+    pr = subprocess.Popen([sys.executable, "-c",
+                           "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('r', flush=True); time.sleep(60)"],
+                          stdout=subprocess.PIPE)
+    pr.stdout.readline()
+    left = ops._kill([pr.pid], grace=1.0, poll=0.1)
+    pr.wait(timeout=5)
+    assert left == [] and pr.returncode == -9

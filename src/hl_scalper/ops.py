@@ -35,13 +35,39 @@ def age(path: Path) -> float | None:
     return time.time() - path.stat().st_mtime if path.exists() else None
 
 
-def _kill(ps: list[int]):
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # a zombie is not alive
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][:1] != "Z"
+    except OSError:
+        return True
+
+
+def _kill(ps: list[int], grace: float = 10.0, poll: float = 0.5) -> list[int]:
+    """SIGTERM, wait up to grace seconds, then SIGKILL whatever is still alive (a hung asyncio loop can ignore
+    SIGTERM, which made the old 3 s TERM-only kill + 'already running' restart a no-op). Returns pids that survived."""
     for p in ps:
         try:
             os.kill(p, 15)
         except ProcessLookupError:
             pass
-    time.sleep(3)
+    end = time.time() + grace
+    while time.time() < end and any(_alive(p) for p in ps):
+        time.sleep(poll)
+    left = [p for p in ps if _alive(p)]
+    for p in left:
+        try:
+            os.kill(p, 9)
+        except ProcessLookupError:
+            pass
+    if left:
+        time.sleep(1)
+    return [p for p in ps if _alive(p)]
 
 
 def _run(script: str, *args) -> str:

@@ -150,3 +150,27 @@ def test_htf_trend_visible_only_after_htf_close():
     df2 = df.copy(); df2.iloc[-1, df2.columns.get_loc("close")] *= 1.5
     np.testing.assert_array_equal(tr.iloc[:-4].to_numpy(), htf_trend_on(df2).iloc[:-4].to_numpy())
     assert wilder_atr(df).notna().sum() > 700
+
+
+def test_leadlag_detects_a_one_step_lag():
+    from hl_scalper.venues.nobitex.leadlag import beta_by_lag, catch_up, xcorr
+    rng = np.random.default_rng(3)
+    idx = pd.date_range("2026-01-01", periods=5000, freq="min", tz="UTC")
+    ref = pd.Series(rng.normal(0, 0.002, len(idx)), index=idx)
+    tgt = 0.5 * ref + 0.4 * ref.shift(1).fillna(0) + pd.Series(rng.normal(0, 0.0005, len(idx)), index=idx)
+    xc = xcorr(ref, tgt)
+    assert xc.idxmax() == 0 and xc[1] > 0.4 and abs(xc[-1]) < 0.05
+    b = beta_by_lag(ref, tgt)
+    assert b[0] == pytest.approx(0.5, abs=0.03) and b[1] == pytest.approx(0.4, abs=0.03)
+    cu = catch_up(ref, np.exp(tgt.cumsum()), 0.004, 1)
+    assert len(cu) > 0 and cu["tgt_follow"].mean() > 0
+
+
+def test_folds_and_gate_metrics_on_synthetic_trend():
+    from hl_scalper.venues.nobitex.evaluate import evaluate, folds_30d
+    f = folds_30d(pd.Timestamp("2025-01-01", tz="UTC"), pd.Timestamp("2025-04-01", tz="UTC"))
+    assert len(f) == 3 and f[0][1] == f[1][0]
+    df = _rand_hourly(4000)
+    m = evaluate(df, n1_trend_signals(df), default_costs("BTCUSDT", 2.5), SwingConfig(), "2024-02-01", "2024-06-01")
+    assert {"trades", "exp_r", "t_stat", "pos_fold_frac", "regimes_pos", "max_dd_pct", "stress_exp_r", "passed"} <= set(m)
+    assert m["trades"] > 0 and m["stress_exp_r"] < m["exp_r"]  # stressed costs can only hurt

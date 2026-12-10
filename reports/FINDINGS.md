@@ -1,9 +1,9 @@
 # H14 untouched-period replication of H9 (2026-12-10)
 
-**Run:** \`scripts/run_h14.py\` — one pre-registered run of H9 \`book_1h_4h_weekdays\` (parameters unchanged) on
+**Run:** `scripts/run_h14.py` — one pre-registered run of H9 `book_1h_4h_weekdays` (parameters unchanged) on
 never-used Binance USD-M BTCUSDT 1m data. Planned 2019-09 → 2021-12, but the USD-M archive only starts at
 2019-12-31, so the sample is 2019-12-31 → 2021-12-31 (data availability, not a choice). Walk-forward 120 d / 30 d,
-20 OOS folds 2020-05-01 → 2021-12-22 (10 bull, 7 bear, 3 range). Report: \`reports/experiments/2026-12-10_H14_untouched_2019_2021.md\`.
+20 OOS folds 2020-05-01 → 2021-12-22 (10 bull, 7 bear, 3 range). Report: `reports/experiments/2026-12-10_H14_untouched_2019_2021.md`.
 
 | Fee model | Trades | Win | Net exp R | t | +folds | Regimes + | Max DD % | Stress ×1.5 R | Item 8 (sign +, t ≥ 1) |
 |---|---|---|---|---|---|---|---|---|---|

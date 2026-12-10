@@ -133,3 +133,20 @@ def test_round_px():
     assert round_px(43061.47) == 43061.0
     assert round_px(123.456) == 123.46
     assert round_px(0.0123456) == 0.012346
+
+
+def test_maker_limit_px_column_requires_trade_through():
+    from conftest import make_bars
+    from hl_scalper.backtest import FEE_SCHEMES, ExecConfig, RiskConfig, run_backtest
+    import numpy as np
+    rows = [(100_000, 100_050, 99_950, 100_000)] * 3 + [(100_000, 100_020, 99_800, 99_900)] + [(99_900, 101_600, 99_850, 101_550)] * 3
+    df = make_bars(rows)
+    sig = pd.DataFrame({"signal": 0, "sl_pct": 0.005, "limit_px": np.nan}, index=df.index)
+    sig.iloc[2, 0] = 1; sig.iloc[2, 2] = 99_850.0
+    ec = ExecConfig(entry_mode="maker", tp_mode="maker", maker_ttl_bars=3)
+    r = run_backtest(df, sig, FEE_SCHEMES["zero"], ec, RiskConfig(max_dd_halt=None))
+    t = r.trades.iloc[0]
+    assert t.entry == 99_850.0 and t.entry_liq == "maker"           # filled at the limit, bar 3 traded through it
+    sig.iloc[2, 2] = 99_700.0                                       # never traded through -> missed
+    r2 = run_backtest(df, sig, FEE_SCHEMES["zero"], ec, RiskConfig(max_dd_halt=None))
+    assert r2.trades.empty and r2.rejections["maker_not_filled"] == 1

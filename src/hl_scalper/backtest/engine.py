@@ -55,6 +55,8 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
     l = df["low"].to_numpy(); c = df["close"].to_numpy()
     sig = signals["signal"].to_numpy()
     slp = signals["sl_pct"].to_numpy()
+    # optional per-signal resting limit price for maker entries (e.g. at the EMA / structure level)
+    lim = signals["limit_px"].to_numpy(dtype=float) if "limit_px" in signals.columns else None
     minutes = idx.as_unit("ns").asi8 // 60_000_000_000
 
     from ..risk.manager import RiskManager
@@ -86,7 +88,11 @@ def run_backtest(df: pd.DataFrame, signals: pd.DataFrame, fees: FeeScheme,
             entry_liq = "taker"
             fill_bar_maker = False
         else:
-            limit = round_px(ref, exec_cfg.price_sig_figs)
+            limit = ref
+            if lim is not None and np.isfinite(lim[t]):
+                # post-only: a buy limit above the market (or sell below) would cross -> clamp to the touch
+                limit = min(lim[t], ref) if side == 1 else max(lim[t], ref)
+            limit = round_px(limit, exec_cfg.price_sig_figs)
             k0 = -1
             for k in range(j, min(j + exec_cfg.maker_ttl_bars, i1)):
                 if (side == 1 and l[k] < limit) or (side == -1 and h[k] > limit):

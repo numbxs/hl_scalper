@@ -1,0 +1,236 @@
+"""Reusable experiment runner with an explicit promotion gate (docs/research-backlog.md).
+
+    spec = ExperimentSpec(name="book_1h_4h", hypothesis="...", variants=[Variant("v", fn, exec_overrides)])
+    results = run_experiment(spec, df)
+
+For every variant x fee model it runs:
+  * walk-forward OOS: monthly folds (default 120 d train -> 30 d test). Fixed-parameter variants are
+    traded unchanged in every fold (parameters fixed before OOS); with ``select=True`` an extra row picks,
+    per fold, the variant with the best *training* total R (selection uses train data only);
+  * a continuous compounding OOS account (equity curve, max drawdown; research mode, no DD halt);
+  * a cost-stress run with fees and slippage x1.5;
+then evaluates the gate and writes reports/experiments/<date>_<name>.md + appends reports/experiments/index.csv.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+import pandas as pd
+
+from ..backtest import FEE_SCHEMES, ExecConfig, FeeScheme, RiskConfig, run_backtest
+from .walkforward import make_folds, walk_forward
+
+TEHRAN = timezone(timedelta(hours=3, minutes=30))
+
+
+@dataclass(frozen=True)
+class FeeModel:
+    name: str
+    fees: FeeScheme
+    entry_mode: str   # "taker" | "maker"
+    tp_mode: str      # "taker" | "maker"
+    desc: str
+
+
+FEE_MODELS: dict[str, FeeModel] = {
+    "perpx_taker": FeeModel("perpx_taker", FEE_SCHEMES["perpx"], "taker", "taker", "PerpX 0.145% taker all legs"),
+    "perpx_maker": FeeModel("perpx_maker", FEE_SCHEMES["perpx"], "maker", "maker",
+                            "PerpX: post-only limit entry (fills only on trade-through, missed otherwise) 0.115%, limit TP 0.115%, SL taker 0.145%"),
+    "hl_taker": FeeModel("hl_taker", FEE_SCHEMES["hl"], "taker", "taker", "Hyperliquid direct tier 0: 0.045% taker all legs"),
+    "hl_maker": FeeModel("hl_maker", FEE_SCHEMES["hl"], "maker", "maker", "Hyperliquid direct: maker entry/TP 0.015%, SL taker 0.045%"),
+}
+DEFAULT_MODELS = ("perpx_taker", "perpx_maker", "hl_taker", "hl_maker")
+
+
+@dataclass(frozen=True)
+class Gate:
+    min_trades: int = 150
+    min_exp_r: float = 0.10
+    min_t: float = 2.0
+    min_regimes_pos: int = 2          # of bull / bear / range
+    min_pos_fold_frac: float = 0.5    # strictly more than half of OOS folds positive
+    max_dd_pct: float = 20.0          # live drawdown halt
+    stress_min_exp_r: float = 0.0     # with fees and slippage x1.5
+
+    def evaluate(self, m: dict) -> dict:
+        checks = {
+            "trades": m["trades"] >= self.min_trades,
+            "expectancy": (m["exp_r"] or -9) >= self.min_exp_r,
+            "t_stat": (m["t_stat"] or -9) >= self.min_t,
+            "regimes": m["regimes_pos"] >= self.min_regimes_pos,
+            "folds": m["pos_fold_frac"] > self.min_pos_fold_frac,
+            "max_dd": abs(m["max_dd_pct"]) <= self.max_dd_pct,
+            "cost_stress": (m["stress_exp_r"] if m["stress_exp_r"] is not None else -9) >= self.stress_min_exp_r,
+        }
+        return {"checks": checks, "passed": all(checks.values()), "n_failed": sum(not v for v in checks.values())}
+
+
+GATE = Gate()
+
+
+@dataclass
+class Variant:
+    name: str
+    fn: Callable[[pd.DataFrame], pd.DataFrame]
+    exec_overrides: dict = field(default_factory=dict)
+    fee_models: tuple[str, ...] | None = None   # None = all models of the spec
+    note: str = ""
+
+
+@dataclass
+class ExperimentSpec:
+    name: str
+    family: str
+    hypothesis: str
+    variants: list[Variant]
+    fee_models: tuple[str, ...] = DEFAULT_MODELS
+    select: bool = False
+    train_days: int = 120
+    test_days: int = 30
+    regime_thr: float = 0.05
+    notes: str = ""
+
+
+def t_stat(r) -> float | None:
+    r = np.asarray(r, float)
+    if len(r) < 3 or r.std(ddof=1) == 0:
+        return None
+    return float(r.mean() / r.std(ddof=1) * math.sqrt(len(r)))
+
+
+def regime_of(df: pd.DataFrame, start, end, thr: float) -> str:
+    seg = df["close"].loc[start:end]
+    if len(seg) < 2:
+        return "range"
+    ret = seg.iloc[-1] / seg.iloc[0] - 1
+    return "bull" if ret > thr else "bear" if ret < -thr else "range"
+
+
+def _maxdd(trades: pd.DataFrame, eq0: float = 100.0) -> float:
+    if trades.empty:
+        return 0.0
+    eq = np.concatenate([[eq0], trades["equity"].to_numpy()])
+    return float(((eq / np.maximum.accumulate(eq)) - 1).min() * 100)
+
+
+def evaluate_signals(df: pd.DataFrame, sig_sets: list[tuple[dict, pd.DataFrame]], folds, fm: FeeModel,
+                     ec: ExecConfig, risk: RiskConfig, regimes: dict, label: str) -> dict:
+    ec = replace(ec, entry_mode=fm.entry_mode, tp_mode=fm.tp_mode)
+    wf = walk_forward(df, sig_sets, folds, fm.fees, ec, risk, strategy=label, min_train_trades=0 if len(sig_sets) == 1 else 20)
+    t = wf.oos_trades
+    start, end = folds[0].test_start, folds[-1].test_end
+    days = (end - start).total_seconds() / 86400
+    fold_r = {r["test_start"]: r["total_r"] for r in wf.fold_rows}
+    pos_fold_frac = float(np.mean([v > 0 for v in fold_r.values()])) if fold_r else 0.0
+    reg_r: dict[str, list] = {"bull": [], "bear": [], "range": []}
+    if len(t):
+        for fold, g in t.groupby("fold"):
+            reg_r[regimes[fold]].extend(g["r"].tolist())
+    reg_exp = {k: (float(np.mean(v)) if v else None) for k, v in reg_r.items()}
+    regimes_pos = sum(1 for v in reg_exp.values() if v is not None and v > 0)
+    # continuous account + cost stress use the first (or only) candidate; selection rows reuse fold choices
+    params_sig = sig_sets[0][1] if len(sig_sets) == 1 else None
+    if params_sig is not None:
+        cont = run_backtest(df, params_sig, fm.fees, ec, risk, start, end)
+        stress_fees = FeeScheme(fm.fees.name + "x1.5", fm.fees.taker * 1.5, fm.fees.maker * 1.5)
+        ec_s = replace(ec, slippage_bps=ec.slippage_bps * 1.5, sl_extra_slippage_bps=ec.sl_extra_slippage_bps * 1.5)
+        stress_wf = walk_forward(df, sig_sets, folds, stress_fees, ec_s, risk, strategy=label, min_train_trades=0)
+        stress_exp = float(stress_wf.oos_trades["r"].mean()) if len(stress_wf.oos_trades) else None
+        maxdd = _maxdd(cont.trades)
+        missed = cont.rejections.get("maker_not_filled", 0)
+        n_cont = len(cont.trades)
+    else:
+        stress_exp, maxdd, missed, n_cont = None, min((r["max_dd_pct"] for r in wf.fold_rows), default=0.0), 0, len(t)
+    n = len(t)
+    exp = float(t["r"].mean()) if n else None
+    m = {"trades": n, "trades_per_day": round(n / days, 3), "win_rate": float((t["r"] > 0).mean()) if n else None,
+         "exp_r": exp, "gross_exp_r": float(t["gross_r"].mean()) if n else None, "t_stat": t_stat(t["r"]) if n else None,
+         "pos_fold_frac": pos_fold_frac, "folds": len(fold_r), "regimes_pos": regimes_pos, "regime_exp": reg_exp,
+         "max_dd_pct": maxdd, "stress_exp_r": stress_exp,
+         "missed_fill_pct": (missed / (missed + n_cont) * 100) if (missed + n_cont) else 0.0,
+         "avg_sl_pct": float(t["sl_pct"].mean() * 100) if n else None,
+         "avg_hold_h": float(t["hold_min"].mean() / 60) if n else None,
+         "fee_r": float((t["gross_r"] - t["r"]).mean()) if n else None,
+         "fold_rows": wf.fold_rows}
+    m.update(GATE.evaluate(m))
+    return m
+
+
+def run_experiment(spec: ExperimentSpec, df: pd.DataFrame, out_dir: str | Path = "reports/experiments",
+                   exec_cfg: ExecConfig = ExecConfig(max_hold_bars=1440), risk: RiskConfig = RiskConfig(max_dd_halt=None),
+                   date: str | None = None, write: bool = True) -> pd.DataFrame:
+    out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+    date = date or datetime.now(TEHRAN).strftime("%Y-%m-%d")
+    folds = make_folds(df.index, spec.train_days, spec.test_days)
+    regimes = {str(f.test_start.date()): regime_of(df, f.test_start, f.test_end, spec.regime_thr) for f in folds}
+    sigs = {v.name: v.fn(df) for v in spec.variants}
+    rows = []
+    for v in spec.variants:
+        ec = replace(exec_cfg, **v.exec_overrides)
+        for fmn in (v.fee_models or spec.fee_models):
+            m = evaluate_signals(df, [({"variant": v.name}, sigs[v.name])], folds, FEE_MODELS[fmn], ec, risk, regimes, v.name)
+            rows.append({"variant": v.name, "fee_model": fmn, **m})
+    if spec.select and len(spec.variants) > 1:
+        ec = replace(exec_cfg, **spec.variants[0].exec_overrides)
+        for fmn in spec.fee_models:
+            m = evaluate_signals(df, [({"variant": k}, s) for k, s in sigs.items()], folds, FEE_MODELS[fmn], ec, risk, regimes, "wf_select")
+            rows.append({"variant": "wf_select(train-only)", "fee_model": fmn, **m})
+    res = pd.DataFrame(rows)
+    if write:
+        _write(spec, res, folds, regimes, out_dir, date, exec_cfg)
+    return res
+
+
+def _f(x, nd=2):
+    if x is None or (isinstance(x, float) and not math.isfinite(x)):
+        return "–"
+    return f"{x:.{nd}f}"
+
+
+def _write(spec, res, folds, regimes, out_dir: Path, date: str, exec_cfg):
+    reg_counts = pd.Series(list(regimes.values())).value_counts().to_dict()
+    lines = [f"# Experiment {date} · {spec.name}", "", f"**Family:** {spec.family}  ", f"**Hypothesis:** {spec.hypothesis}", "",
+             f"OOS: {folds[0].test_start.date()} → {folds[-1].test_end.date()}, {len(folds)} folds ({spec.train_days} d train → {spec.test_days} d test); "
+             f"fold regimes by BTC return ±{spec.regime_thr:.0%}: {reg_counts}. Base exec: {exec_cfg.max_hold_bars} bar time stop, slippage "
+             f"{exec_cfg.slippage_bps} bp (+{exec_cfg.sl_extra_slippage_bps} bp on stops). Risk rules unchanged (0.5 % risk, 3:1, SL 0.25–1 %, ...); "
+             "DD halt off for measurement, DD checked by the gate.", ""]
+    if spec.notes:
+        lines += [spec.notes, ""]
+    lines += ["## Variants", ""] + [f"- `{v.name}`: {v.note or ''} exec overrides {v.exec_overrides or '{}'}" for v in spec.variants] + [""]
+    lines += ["## Results (OOS)", "",
+              "| variant | fee model | trades | /day | win | gross R | net R | t | +folds | regimes+ | max DD % | stress R | missed fills % | avg SL % | gate |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in res.itertuples():
+        failed = [k for k, ok in r.checks.items() if not ok]
+        lines.append(f"| {r.variant} | {r.fee_model} | {r.trades} | {_f(r.trades_per_day)} | {_f(r.win_rate)} | {_f(r.gross_exp_r, 3)} | "
+                     f"**{_f(r.exp_r, 3)}** | {_f(r.t_stat)} | {r.pos_fold_frac:.0%} | {r.regimes_pos}/3 | {_f(r.max_dd_pct, 1)} | "
+                     f"{_f(r.stress_exp_r, 3)} | {_f(r.missed_fill_pct, 0)} | {_f(r.avg_sl_pct)} | "
+                     f"{'PASS' if r.passed else 'fail: ' + ', '.join(failed)} |")
+    best = res.sort_values("exp_r", ascending=False).iloc[0] if len(res) else None
+    if best is not None:
+        lines += ["", f"## Folds for the best row ({best.variant} / {best.fee_model})", "", "| test start | regime | trades | net R total | month % |", "|---|---|---|---|---|"]
+        for fr in best.fold_rows:
+            lines.append(f"| {fr['test_start']} | {regimes[fr['test_start']]} | {fr['trades']} | {fr['total_r']} | {fr['ret_pct']} |")
+    lines += ["", "Gate (docs/research-backlog.md): ≥150 OOS trades, net expectancy ≥ +0.10R, t ≥ 2, positive in ≥ 2 of 3 regimes, "
+              "> 50 % of folds positive, max DD ≤ 20 %, expectancy ≥ 0 with fees & slippage ×1.5, parameters fixed before OOS.",
+              "Multiple testing: every row here is one more hypothesis tested; see reports/experiments/index.csv for the running count."]
+    (out_dir / f"{date}_{spec.name}.md").write_text("\n".join(lines) + "\n")
+    idx = out_dir / "index.csv"
+    rows = res.drop(columns=["fold_rows", "checks", "regime_exp"]).assign(
+        date=date, experiment=spec.name, family=spec.family,
+        failed=[",".join(k for k, ok in c.items() if not ok) for c in res["checks"]],
+        regime_exp=[";".join(f"{k}:{_f(v, 3)}" for k, v in d.items()) for d in res["regime_exp"]])
+    cols = ["date", "experiment", "family", "variant", "fee_model", "trades", "trades_per_day", "win_rate", "gross_exp_r", "exp_r",
+            "t_stat", "pos_fold_frac", "regimes_pos", "regime_exp", "max_dd_pct", "stress_exp_r", "missed_fill_pct", "avg_sl_pct",
+            "avg_hold_h", "fee_r", "passed", "n_failed", "failed"]
+    rows = rows[cols].round(4)
+    if idx.exists():
+        old = pd.read_csv(idx)
+        old = old[~((old["date"] == date) & (old["experiment"] == spec.name))]  # re-running replaces the same day's rows
+        rows = pd.concat([old, rows], ignore_index=True)
+    rows.to_csv(idx, index=False)

@@ -35,3 +35,12 @@ def test_kill_escalates_to_sigkill_when_term_ignored():
     left = ops._kill([pr.pid], grace=1.0, poll=0.1)
     pr.wait(timeout=5)
     assert left == [] and pr.returncode == -9
+
+
+def test_eval_stale_reason():
+    from datetime import datetime, timezone
+    from hl_scalper.ops import eval_stale_reason
+    st = {"params": {"tf_min": 15}, "last_eval": {"bar_close_minute": "2026-12-09T19:59:00+00:00"}}
+    assert eval_stale_reason(st, datetime(2026, 12, 9, 20, 30, tzinfo=timezone.utc)) is None
+    assert "no strategy eval" in eval_stale_reason(st, datetime(2026, 12, 10, 6, 40, tzinfo=timezone.utc))
+    assert eval_stale_reason({}) is None

@@ -99,6 +99,18 @@ def check_recorder(data: Path, restart: bool) -> tuple[bool, str]:
                                                        f"data_age={da} connects={st.get('connects')}" + (f" [{why}]" if why else "") + act)
 
 
+def eval_stale_reason(st: dict, now: datetime | None = None, max_bars: float = 3.0) -> str | None:
+    """The status file can stay fresh while the strategy loop is stuck (seen 2026-12-10: bars kept arriving,
+    no eval for ~11 h). Flag when the last signal evaluation is older than max_bars signal bars."""
+    ev = (st.get("last_eval") or {}).get("bar_close_minute")
+    tf = (st.get("params") or {}).get("tf_min")
+    if not ev or not tf:
+        return None
+    now = now or datetime.now(timezone.utc)
+    lag = (now - datetime.fromisoformat(ev)).total_seconds() / 60
+    return f"no strategy eval for {lag:.0f} min" if lag > max_bars * tf + 2 else None
+
+
 def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
     ps = pids("hl_scalper.live.paper")
     sp = data / "paper_status.json"
@@ -110,6 +122,8 @@ def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
         except ValueError:
             pass
     why = "not running" if not ps else (f"status stale ({sage and round(sage)}s)" if sage is None or sage > 180 else None)
+    if why is None:
+        why = eval_stale_reason(st)
     act = ""
     if why and restart:
         _kill(ps)

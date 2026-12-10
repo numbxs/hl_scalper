@@ -1,3 +1,27 @@
+# H14 untouched-period replication of H9 (2026-12-10)
+
+**Run:** \`scripts/run_h14.py\` — one pre-registered run of H9 \`book_1h_4h_weekdays\` (parameters unchanged) on
+never-used Binance USD-M BTCUSDT 1m data. Planned 2019-09 → 2021-12, but the USD-M archive only starts at
+2019-12-31, so the sample is 2019-12-31 → 2021-12-31 (data availability, not a choice). Walk-forward 120 d / 30 d,
+20 OOS folds 2020-05-01 → 2021-12-22 (10 bull, 7 bear, 3 range). Report: \`reports/experiments/2026-12-10_H14_untouched_2019_2021.md\`.
+
+| Fee model | Trades | Win | Net exp R | t | +folds | Regimes + | Max DD % | Stress ×1.5 R | Item 8 (sign +, t ≥ 1) |
+|---|---|---|---|---|---|---|---|---|---|
+| PerpX taker | 27 | 0.41 | +0.191 | 0.49 | 15 % | 2/3 | −4.3 | −0.027 | no |
+| PerpX maker-entry | 26 | 0.42 | +0.317 | 0.79 | 20 % | 2/3 | −4.2 | +0.130 | no |
+| HL direct taker | 27 | 0.41 | +0.482 | 1.25 | 25 % | 2/3 (bull −0.09) | −3.4 | +0.410 | **yes** |
+| HL direct maker | 26 | 0.42 | +0.610 | 1.52 | 30 % | 3/3 | −3.3 | +0.569 | **yes** |
+
+**Verdict:** gate item 8 is formally met on HL-direct fees (same positive sign, t 1.25 / 1.52), so H9 now satisfies
+all eight gate items **on the HL-direct route only** (items 1–7 from the 2022-26 run, item 8 here). As a standalone
+run H14 fails items 2, 4 and 5 (27 trades, t < 2, only 25–30 % of folds positive). Caveats: the replication has
+very low power (27 trades, ≈ 0.045/day vs 0.15/day in 2022-26 — the 1 % SL cap skips most structural stops in the
+high-volatility 2020-21 market), and most of the result comes from bear/range folds. On PerpX fees it still fails.
+**Not promoted** (the routine never promotes): flagged for Hamed. Paper trading it requires an HL-direct route (H8);
+if that is not possible, H9 is not tradeable as is.
+
+---
+
 # H9 pooled weekday test (2026-12-09)
 
 **Run:** `scripts/run_h9.py` — one pre-registered run of H5a `book_1h_4h_weekdays` (parameters unchanged) on Binance

@@ -41,11 +41,48 @@ Paper trading (≥ 4 weeks, ≥ 30 trades, live slippage within 1.5× the model)
 | H7 | Holdout replication of H1b/H3/H5 | done | only H5a kept its sign (HL fees) | — |
 | H8 | **Fee route**: HL direct (or PerpX with referral + maker-only) | idea | every edge seen so far is < PerpX's ≈0.3–0.5 R round-trip fee | blocking question for Hamed: is HL direct from a non-Iran VM possible? |
 | H9 | Weekday 1h/4h on full 2022-2026 (≈5 yr) as one pre-registered test, HL fees | **passes gate 1–8 on HL-direct fees only — candidate, awaiting decision (not promoted)** | 2026-12-09, 55 folds: −0.02 (t −0.17) / +0.25 (t 2.12), 241; hl_maker +0.28 (t 2.33, 236); perpx_maker +0.01 (t 0.08). HL: 3/3 regimes, 64 % folds +, DD −5.5 %, stress +0.18. Item 8 met by H14 (2026-12-10), but with only 27 trades | needs H8 (HL-direct route) before paper; Hamed to decide |
-| H10 | Wider stops (1–3 %) with lower leverage (≤5×), 4h/1d trend following | idea | — | needs a rule change (SL cap 1 %); sizing stays 0.5 % risk |
+| H10 | Wider stops (1–3 %) with lower leverage (≤5×), 4h/1d trend following | **running** (pre-registered 2026-12-11, see below) | — | research-only SL cap 1–3 %; sizing stays 0.5 % risk; paper/live rules unchanged |
 | H11 | Funding carry (delta-neutral or skewed) | idea | — | different return profile (not 3:1 TP/SL) |
 | H12 | HL-native data (recorder book/trades) for microstructure signals | idea | data collection only so far | revisit after ≥ 60 days recorded |
 | H13 | Multiple-testing control: report Deflated Sharpe / Bonferroni-style t per batch | idea | ≈27 variants × 4 fee models so far | add to the runner |
 | H14 | Untouched-period replication of H9 (book 1h/4h weekdays, params unchanged) on Binance USD-M BTCUSDT 1m (archive starts 2019-12-31, so 2020-01 → 2021-12) | **done — replicates on HL fees (item 8 met), low power** | 2026-12-10, 20 folds: +0.19 (t 0.49) / +0.48 (t 1.25), 27; hl_maker +0.61 (t 1.52, 26); perpx_maker +0.32 (t 0.79). Standalone fails trades/t/folds (25 % +); HL bull −0.09 | — |
+
+## H10 — pre-registration 2026-12-11 (written and committed before any H10 run)
+
+**Question:** do wider structural/volatility stops (1–3 %) on slow 4h/1d (and 1h/1d) trend-following entries shrink
+fee cost in R enough to leave a net edge? Runner: `scripts/run_h10.py` on `hl_scalper.research.experiment.run_experiment`.
+
+**Research-only rule change** (passed as a `RiskConfig` to the runner; the paper trader / live rules are NOT changed):
+SL range 1.0 %–3.0 % (stops tighter than 1 % are widened to 1 %, wider than 3 % are skipped), leverage 5× isolated
+(liquidation check `liq ≥ 3 × SL` still applies), risk 0.5 % of equity per 1R, notional ≤ 5× equity, TP fixed 3R,
+one position, daily/weekly stops and cooldowns unchanged, DD halt off for measurement (DD judged by gate item 6).
+At 0.5 % risk and a ≥ 1 % stop the notional is ≤ 0.5× equity, so leverage never binds.
+
+**Variants (exactly these 4, parameters fixed here; no tuning, nothing changed after results):**
+
+| variant | signals | stop | exec overrides |
+|---|---|---|---|
+| `h10_book_4h_1d` | book rules (`BookParams(htf_min=1440, tf_min=240)`: 1d EMA20/50 trend, 4h pullback/breakout) | structure: 5-bar 4h swing ± 0.05 %, widened to 1 %, skipped if > 3 % | `max_hold_bars=14400` (10 d), `maker_ttl_bars=240` |
+| `h10_book_4h_1d_atr2` | same signals as above | 2 × ATR14(4h), clamped 1–3 % (skip > 3 %) | same |
+| `h10_book_4h_1d_weekdays` | `h10_book_4h_1d`, Mon–Fri (UTC) signals only (transfer test of the H9 weekday effect) | structure 1–3 % | same |
+| `h10_book_1h_1d` | book rules `BookParams(htf_min=1440, tf_min=60)`: 1d trend, 1h entries | structure: 5-bar 1h swing, widened to 1 %, skipped if > 3 % | `max_hold_bars=14400`, `maker_ttl_bars=60` |
+
+**Fee models:** `perpx_taker`, `perpx_maker`, `hl_taker` (HL direct), `hl_maker`; slippage 0.5 bp (+1 bp on stops);
+cost stress = fees and slippage × 1.5 (runner default).
+
+**Development period:** the H9 sample = Binance USD-M BTCUSDT 1m 2022-01-01 → 2026-12-05 (holdout file + main file,
+pooled), walk-forward 120 d train → 30 d test rolled monthly (fixed parameters, so every test fold is out of sample).
+
+**Gate:** items 1–7 unchanged (`experiment.GATE`). **Item 8 (replication):** the nominal 2022–24 holdout is part of
+the development sample, so the untouched period for H10 is Binance USD-M 2019-12-31 → 2021-12-31
+(`data/binance_um_BTCUSDT_1m_untouched_2019_2021.parquet`, used once before only by H14 for a different system).
+It is run **once, only for variants with a development row (any fee model) with net exp > 0 and t ≥ 1.0**, same
+4 fee models, same parameters; replication = same sign and t ≥ 1 on that fee model. If no row qualifies, the
+2019–21 data stays untouched by H10.
+
+**Multiple testing (H13 context):** before H10 the index holds 41 (experiment, variant) tests / 136 rows
+(incl. replications); H10 adds 4 variants × 4 fee models. With ~45 tries, a single t ≈ 2 is expected by chance;
+the Bonferroni one-sided 5 % threshold for 45 tests is t ≈ 3.0. Reported alongside, not used to change the gate.
 
 ## Nobitex (spot + margin) — pre-registration 2026-12-10 (written before any N-run)
 

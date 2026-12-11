@@ -1,3 +1,37 @@
+# H10: wider stops (1–3 %), 5×, slow trend following (2026-12-11)
+
+**Question:** if stops are widened to 1–3 % (research-only rule change; the paper trader keeps 0.25–1 %), do fees
+shrink enough in R for slow 4h/1d trend following to be net positive? Pre-registered in `docs/research-backlog.md`
+(commit 6558a6e) before the run. 4 variants × 4 fee models, development = H9 sample 2022-01 → 2026-12, 55 monthly
+walk-forward folds, parameters fixed. Report: `reports/experiments/2026-12-11_H10_wide_stops_4h_1d.md`.
+
+| variant | trades | gross R | PerpX taker | PerpX maker | HL taker | HL maker | +folds (HL) | max DD (HL) | stress (HL taker) |
+|---|---|---|---|---|---|---|---|---|---|
+| book 4h/1d, structure stop | 161–163 | −0.02 / −0.08 | −0.18 (t −1.4) | −0.21 | −0.07 (t −0.56) | −0.11 | 40 % | −9.7 % | −0.10 |
+| book 4h/1d, 2×ATR(4h) stop | 137–139 | −0.09 / −0.14 | −0.23 | −0.26 | −0.14 (t −1.0) | −0.16 | 35 % | −12.4 % | −0.16 |
+| book 4h/1d, weekdays only | 139–141 | −0.14 / −0.18 | −0.29 | −0.31 | −0.19 (t −1.4) | −0.21 | 36 % | −12.4 % | −0.21 |
+| book 1h/1d, structure stop | 534–537 | +0.05 / +0.03 | −0.15 (t −2.0) | −0.15 | −0.01 (t −0.13) | −0.005 (t −0.07) | 53 % | −16.5 % | −0.05 |
+
+(gross R: taker / maker entry.) **Verdict: rejected; all 16 rows fail the gate.** Wider stops do what was intended:
+fee cost falls to 0.03–0.06 R on HL and 0.13–0.20 R on PerpX at 1.6–2.2 % average stops. But the gross edge
+disappears with them. These systems make money only in bull folds (1 of 3 regimes). Cost stress is negative everywhere.
+No row met the pre-registered entry rule for replication (dev exp > 0 and t ≥ 1), so the 2020–21 untouched data
+was not used. The H9 weekday effect does not transfer to 4h/1d. Multiple testing: 45 tests so far (Bonferroni t ≈ 3.06),
+so no single t ≈ 2 means much. H9 on HL fees is still the only candidate (it is waiting on H8).
+
+### خلاصه فارسی
+
+- **پرسش:** اگر حد ضرر را به ۱ تا ۳ درصد باز کنیم (فقط در پژوهش؛ قوانین معاملهٔ آزمایشی تغییر نکرد)، اهرم ۵ برابر و ریسک ۰٫۵٪،
+  آیا روندگیری کند (روند روزانه، ورود ۴ساعته یا ۱ساعته) بعد از کارمزد سودده می‌شود؟
+- **روش:** ۴ نسخه از پیش ثبت شد و پیش از اجرا commit شد. هر نسخه با ۴ مدل کارمزد (PerpX تیکر/میکر، هایپرلیکوئید مستقیم تیکر/میکر)
+  روی داده‌های ۲۰۲۲ تا ۲۰۲۶ آزمایش شد: ۵۵ ماه خارج از نمونه، بدون هیچ تنظیم پارامتر.
+- **نتیجه:** هر ۱۶ ردیف رد شدند. کارمزد دیگر مشکل اصلی نیست (روی هایپرلیکوئید فقط ۰٫۰۳ تا ۰٫۰۶ R).
+  اما لبهٔ خام هم تقریباً صفر یا منفی است. بهترین ردیف (۱ساعته/روزانه، هایپرلیکوئید میکر) ‎−0.005 R است با t ≈ 0.
+  فقط در ماه‌های صعودی سود می‌دهد. در آزمون فشار هزینه (×۱٫۵) همهٔ ردیف‌ها منفی‌اند.
+- هیچ ردیفی شرط آزمون تکرار روی دادهٔ دست‌نخوردهٔ ۲۰۲۰–۲۰۲۱ را نداشت، پس آن داده دست‌نخورده ماند.
+- تا اینجا ۴۵ فرضیه آزموده شده است. پس یک t حدود ۲ به‌تنهایی معنادار نیست (آستانهٔ بونفرونی ≈ ۳٫۰۶).
+- **جمع‌بندی:** چیزی به معاملهٔ آزمایشی نمی‌رود. تنها کاندید هنوز H9 با کارمزد هایپرلیکوئید مستقیم است و منتظر پاسخ H8 (مسیر کارمزد) می‌ماند.
+
 # Nobitex spot + margin, BTC swing (2026-12-10)
 
 **Question:** can a BTC swing system on Nobitex (spot long-only, or margin long/short) be net positive after

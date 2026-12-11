@@ -182,7 +182,7 @@ def run_experiment(spec: ExperimentSpec, df: pd.DataFrame, out_dir: str | Path =
             rows.append({"variant": "wf_select(train-only)", "fee_model": fmn, **m})
     res = pd.DataFrame(rows)
     if write:
-        _write(spec, res, folds, regimes, out_dir, date, exec_cfg)
+        _write(spec, res, folds, regimes, out_dir, date, exec_cfg, risk)
     return res
 
 
@@ -192,12 +192,29 @@ def _f(x, nd=2):
     return f"{x:.{nd}f}"
 
 
-def _write(spec, res, folds, regimes, out_dir: Path, date: str, exec_cfg):
+def risk_desc(exec_cfg: ExecConfig, risk: RiskConfig) -> str:
+    """One-line description of the risk rules actually used by a run (research variants may differ from live)."""
+    std = RiskConfig()
+    same = (risk.sl_min, risk.sl_max, risk.leverage, risk.risk_per_trade) == (std.sl_min, std.sl_max, std.leverage, std.risk_per_trade)
+    return (f"Risk rules {'unchanged' if same and exec_cfg.rr == 3.0 else 'RESEARCH VARIANT'} "
+            f"({risk.risk_per_trade:.1%} risk, {exec_cfg.rr:g}:1, SL {risk.sl_min:.2%}–{risk.sl_max:.2%}, "
+            f"{risk.leverage}x, notional ≤ {risk.max_notional_mult:g}× equity, ...)")
+
+
+def multiple_testing_context(index_csv: str | Path, alpha: float = 0.05) -> dict:
+    """H13: how many (experiment, variant) tests the index holds and the Bonferroni one-sided t threshold for them."""
+    from statistics import NormalDist
+    d = pd.read_csv(index_csv)
+    n = int(d[["experiment", "variant"]].drop_duplicates().shape[0])
+    return {"tests": n, "rows": int(len(d)), "bonferroni_t": float(NormalDist().inv_cdf(1 - alpha / max(n, 1)))}
+
+
+def _write(spec, res, folds, regimes, out_dir: Path, date: str, exec_cfg, risk: RiskConfig = RiskConfig()):
     reg_counts = pd.Series(list(regimes.values())).value_counts().to_dict()
     lines = [f"# Experiment {date} · {spec.name}", "", f"**Family:** {spec.family}  ", f"**Hypothesis:** {spec.hypothesis}", "",
              f"OOS: {folds[0].test_start.date()} → {folds[-1].test_end.date()}, {len(folds)} folds ({spec.train_days} d train → {spec.test_days} d test); "
              f"fold regimes by BTC return ±{spec.regime_thr:.0%}: {reg_counts}. Base exec: {exec_cfg.max_hold_bars} bar time stop, slippage "
-             f"{exec_cfg.slippage_bps} bp (+{exec_cfg.sl_extra_slippage_bps} bp on stops). Risk rules unchanged (0.5 % risk, 3:1, SL 0.25–1 %, ...); "
+             f"{exec_cfg.slippage_bps} bp (+{exec_cfg.sl_extra_slippage_bps} bp on stops). {risk_desc(exec_cfg, risk)}; "
              "DD halt off for measurement, DD checked by the gate.", ""]
     if spec.notes:
         lines += [spec.notes, ""]

@@ -1,3 +1,34 @@
+# H11: delta-neutral funding carry (2026-12-12)
+
+**Question:** does perp funding (Binance USD-M BTCUSDT 8h funding as the HL proxy) pay for a delta-neutral carry (short perp + long spot)
+after round-trip costs? Pre-registered in `docs/research-backlog.md` (commit 7f55b36) before any strategy run; 4 variants × 4 fee models,
+55 folds 2022-05 → 2026-11, replication on untouched 2020-21. Report: `reports/experiments/2026-12-12_H11_funding_carry.md`.
+**R adaptation (stated in the pre-registration):** 1R = 1 % of leg notional, one trade = one carry episode, account = 50 % spot / 50 % perp margin.
+
+| variant | episodes | net R (PerpX taker / HL taker / HL maker) | t (episode, HL taker) | +folds (HL) | DD | gate |
+|---|---|---|---|---|---|---|
+| always-on benchmark | 1 | +29.7 / +30.1 / +30.3 | n/a (fold t 7.9) | 91 % | −0.2 % | fail: trades, t |
+| 3d avg > 15 % / exit < 5 % | 4 | +2.5 / +2.9 / +3.0 | 1.5 | 20 % | −0.1 % | fail: trades, t, folds |
+| 3d avg > 8 % / exit < 0 % | 15 | +1.3 / +1.7 / +1.8 | 2.2 (maker 2.4) | 80–85 % | −0.2 % | fail: trades only (HL fees) |
+| 7d avg > 12 % / exit < 3 % | 3 | +4.6 / +5.0 / +5.1 | 1.8 | 31 % | −0.1 % | fail: trades, t, folds |
+
+**Verdict: no row passes the strict gate; nothing promoted.** The only failure of `3d_8_0` on HL fees is item 2 (15 episodes < 150),
+which is structural for a slow carry; items 3–7 hold (3/3 regimes, stress +1.6 R). Replication on 2020-21 keeps the sign
+(t ≥ 1) for all rows, but funding then was ~2× higher, so it is not independent evidence for today's level. Fees do not matter here;
+the funding level does: ≈ 6–7 % apr on leg notional in 2022-26 (≈ 3.3 % on the account, below a risk-free rate), and in 2025-26 the
+higher-threshold variants almost never entered. The tiny DD and huge Sharpe only reflect near-deterministic funding — basis blow-ups,
+margin on a big rally, exchange/custody risk and the spot-leg route (PerpX has no spot) are **not** modelled. Conclusion: carry is real
+but small and not a gate candidate; if ever pursued it needs a venue/route decision (H8) and a risk model (H11b: skewed carry).
+Multiple testing: 53 tests, Bonferroni t ≈ 3.11.
+
+### خلاصه فارسی
+
+- **پرسش:** آیا کری نرخ تأمین مالی (شورت پرپ + خرید اسپات، بدون ریسک جهت) بعد از کارمزد سود می‌دهد؟
+- **روش:** ۴ نسخه از پیش ثبت و commit شد؛ ۵۵ ماه خارج از نمونه (۲۰۲۲ تا ۲۰۲۶) و تکرار روی ۲۰۲۰–۲۱. چون کری حد ضرر ۳:۱ ندارد، ۱R برابر ۱٪ ارزش هر پا و هر «معامله» یک دورهٔ نگهداری گرفته شد.
+- **نتیجه:** هیچ ردیفی گیت را کامل رد نمی‌کند، اما هیچ‌کدام قبول هم نیست: بهترین ردیف (روی کارمزد هایپرلیکوئید) فقط شرط تعداد معامله (۱۵ از ۱۵۰) را رد می‌شود که ذاتی کری کند است. بازده واقعی کم است (حدود ۳٫۳٪ سالانه روی حساب در ۲۰۲۲–۲۶، کمتر از نرخ بدون ریسک) و ریسک‌های اصلی (بیس، مارجین، صرافی) مدل نشده‌اند. چیزی به معاملهٔ آزمایشی ارتقا داده نشد.
+
+---
+
 # H10: wider stops (1–3 %), 5×, slow trend following (2026-12-11)
 
 **Question:** if stops are widened to 1–3 % (research-only rule change; the paper trader keeps 0.25–1 %), do fees

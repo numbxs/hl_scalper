@@ -1,3 +1,153 @@
+# H11: delta-neutral funding carry (2026-12-12)
+
+**Question:** does perp funding (Binance USD-M BTCUSDT 8h funding as the HL proxy) pay for a delta-neutral carry (short perp + long spot)
+after round-trip costs? Pre-registered in `docs/research-backlog.md` (commit 7f55b36) before any strategy run; 4 variants × 4 fee models,
+55 folds 2022-05 → 2026-11, replication on untouched 2020-21. Report: `reports/experiments/2026-12-12_H11_funding_carry.md`.
+**R adaptation (stated in the pre-registration):** 1R = 1 % of leg notional, one trade = one carry episode, account = 50 % spot / 50 % perp margin.
+
+| variant | episodes | net R (PerpX taker / HL taker / HL maker) | t (episode, HL taker) | +folds (HL) | DD | gate |
+|---|---|---|---|---|---|---|
+| always-on benchmark | 1 | +29.7 / +30.1 / +30.3 | n/a (fold t 7.9) | 91 % | −0.2 % | fail: trades, t |
+| 3d avg > 15 % / exit < 5 % | 4 | +2.5 / +2.9 / +3.0 | 1.5 | 20 % | −0.1 % | fail: trades, t, folds |
+| 3d avg > 8 % / exit < 0 % | 15 | +1.3 / +1.7 / +1.8 | 2.2 (maker 2.4) | 80–85 % | −0.2 % | fail: trades only (HL fees) |
+| 7d avg > 12 % / exit < 3 % | 3 | +4.6 / +5.0 / +5.1 | 1.8 | 31 % | −0.1 % | fail: trades, t, folds |
+
+**Verdict: no row passes the strict gate; nothing promoted.** The only failure of `3d_8_0` on HL fees is item 2 (15 episodes < 150),
+which is structural for a slow carry; items 3–7 hold (3/3 regimes, stress +1.6 R). Replication on 2020-21 keeps the sign
+(t ≥ 1) for all rows, but funding then was ~2× higher, so it is not independent evidence for today's level. Fees do not matter here;
+the funding level does: ≈ 6–7 % apr on leg notional in 2022-26 (≈ 3.3 % on the account, below a risk-free rate), and in 2025-26 the
+higher-threshold variants almost never entered. The tiny DD and huge Sharpe only reflect near-deterministic funding — basis blow-ups,
+margin on a big rally, exchange/custody risk and the spot-leg route (PerpX has no spot) are **not** modelled. Conclusion: carry is real
+but small and not a gate candidate; if ever pursued it needs a venue/route decision (H8) and a risk model (H11b: skewed carry).
+Multiple testing: 53 tests, Bonferroni t ≈ 3.11.
+
+### خلاصه فارسی
+
+- **پرسش:** آیا کری نرخ تأمین مالی (شورت پرپ + خرید اسپات، بدون ریسک جهت) بعد از کارمزد سود می‌دهد؟
+- **روش:** ۴ نسخه از پیش ثبت و commit شد؛ ۵۵ ماه خارج از نمونه (۲۰۲۲ تا ۲۰۲۶) و تکرار روی ۲۰۲۰–۲۱. چون کری حد ضرر ۳:۱ ندارد، ۱R برابر ۱٪ ارزش هر پا و هر «معامله» یک دورهٔ نگهداری گرفته شد.
+- **نتیجه:** هیچ ردیفی گیت را کامل رد نمی‌کند، اما هیچ‌کدام قبول هم نیست: بهترین ردیف (روی کارمزد هایپرلیکوئید) فقط شرط تعداد معامله (۱۵ از ۱۵۰) را رد می‌شود که ذاتی کری کند است. بازده واقعی کم است (حدود ۳٫۳٪ سالانه روی حساب در ۲۰۲۲–۲۶، کمتر از نرخ بدون ریسک) و ریسک‌های اصلی (بیس، مارجین، صرافی) مدل نشده‌اند. چیزی به معاملهٔ آزمایشی ارتقا داده نشد.
+
+---
+
+# H10: wider stops (1–3 %), 5×, slow trend following (2026-12-11)
+
+**Question:** if stops are widened to 1–3 % (research-only rule change; the paper trader keeps 0.25–1 %), do fees
+shrink enough in R for slow 4h/1d trend following to be net positive? Pre-registered in `docs/research-backlog.md`
+(commit 6558a6e) before the run. 4 variants × 4 fee models, development = H9 sample 2022-01 → 2026-12, 55 monthly
+walk-forward folds, parameters fixed. Report: `reports/experiments/2026-12-11_H10_wide_stops_4h_1d.md`.
+
+| variant | trades | gross R | PerpX taker | PerpX maker | HL taker | HL maker | +folds (HL) | max DD (HL) | stress (HL taker) |
+|---|---|---|---|---|---|---|---|---|---|
+| book 4h/1d, structure stop | 161–163 | −0.02 / −0.08 | −0.18 (t −1.4) | −0.21 | −0.07 (t −0.56) | −0.11 | 40 % | −9.7 % | −0.10 |
+| book 4h/1d, 2×ATR(4h) stop | 137–139 | −0.09 / −0.14 | −0.23 | −0.26 | −0.14 (t −1.0) | −0.16 | 35 % | −12.4 % | −0.16 |
+| book 4h/1d, weekdays only | 139–141 | −0.14 / −0.18 | −0.29 | −0.31 | −0.19 (t −1.4) | −0.21 | 36 % | −12.4 % | −0.21 |
+| book 1h/1d, structure stop | 534–537 | +0.05 / +0.03 | −0.15 (t −2.0) | −0.15 | −0.01 (t −0.13) | −0.005 (t −0.07) | 53 % | −16.5 % | −0.05 |
+
+(gross R: taker / maker entry.) **Verdict: rejected; all 16 rows fail the gate.** Wider stops do what was intended:
+fee cost falls to 0.03–0.06 R on HL and 0.13–0.20 R on PerpX at 1.6–2.2 % average stops. But the gross edge
+disappears with them. These systems make money only in bull folds (1 of 3 regimes). Cost stress is negative everywhere.
+No row met the pre-registered entry rule for replication (dev exp > 0 and t ≥ 1), so the 2020–21 untouched data
+was not used. The H9 weekday effect does not transfer to 4h/1d. Multiple testing: 45 tests so far (Bonferroni t ≈ 3.06),
+so no single t ≈ 2 means much. H9 on HL fees is still the only candidate (it is waiting on H8).
+
+### خلاصه فارسی
+
+- **پرسش:** اگر حد ضرر را به ۱ تا ۳ درصد باز کنیم (فقط در پژوهش؛ قوانین معاملهٔ آزمایشی تغییر نکرد)، اهرم ۵ برابر و ریسک ۰٫۵٪،
+  آیا روندگیری کند (روند روزانه، ورود ۴ساعته یا ۱ساعته) بعد از کارمزد سودده می‌شود؟
+- **روش:** ۴ نسخه از پیش ثبت شد و پیش از اجرا commit شد. هر نسخه با ۴ مدل کارمزد (PerpX تیکر/میکر، هایپرلیکوئید مستقیم تیکر/میکر)
+  روی داده‌های ۲۰۲۲ تا ۲۰۲۶ آزمایش شد: ۵۵ ماه خارج از نمونه، بدون هیچ تنظیم پارامتر.
+- **نتیجه:** هر ۱۶ ردیف رد شدند. کارمزد دیگر مشکل اصلی نیست (روی هایپرلیکوئید فقط ۰٫۰۳ تا ۰٫۰۶ R).
+  اما لبهٔ خام هم تقریباً صفر یا منفی است. بهترین ردیف (۱ساعته/روزانه، هایپرلیکوئید میکر) ‎−0.005 R است با t ≈ 0.
+  فقط در ماه‌های صعودی سود می‌دهد. در آزمون فشار هزینه (×۱٫۵) همهٔ ردیف‌ها منفی‌اند.
+- هیچ ردیفی شرط آزمون تکرار روی دادهٔ دست‌نخوردهٔ ۲۰۲۰–۲۰۲۱ را نداشت، پس آن داده دست‌نخورده ماند.
+- تا اینجا ۴۵ فرضیه آزموده شده است. پس یک t حدود ۲ به‌تنهایی معنادار نیست (آستانهٔ بونفرونی ≈ ۳٫۰۶).
+- **جمع‌بندی:** چیزی به معاملهٔ آزمایشی نمی‌رود. تنها کاندید هنوز H9 با کارمزد هایپرلیکوئید مستقیم است و منتظر پاسخ H8 (مسیر کارمزد) می‌ماند.
+
+# Nobitex spot + margin, BTC swing (2026-12-10)
+
+**Question:** can a BTC swing system on Nobitex (spot long-only, or margin long/short) be net positive after
+Nobitex's real costs? Venue facts with sources: `docs/nobitex-venue.md`. Pre-registration: `docs/research-backlog.md`
+(commit 9303e9b, written before any run). Reports: `reports/experiments/2026-12-10_N1_*.md`, `_N2_*.md`, `_N3_*.md`.
+
+**Costs that matter** (base tier; a ~$100 account never leaves it): BTCIRT **0.25 % maker and taker**; BTCUSDT
+0.10 % maker / 0.13 % taker. Margin uses the same trade fees, plus an extension fee (public rate 0.05 %/day of the
+borrowed value, per 8 h, only when the pool is full; modelled as always charged) and a 0.5 %/day pool share of
+profits. Max leverage 5× publicly (2× for level-1 users). Shorting is supported on BTCIRT and BTCUSDT. Live spreads
+are 3–5 bp, so for small orders the round trip is about **0.55 % (BTCIRT)** / **0.31 % (BTCUSDT)** taker.
+
+**Data:** Nobitex hourly candles from the public UDF endpoint. BTCIRT 2018-03 → 2026-12-10 (76,578 bars), BTCUSDT
+2018-10 → 2026-12-10 (71,301 bars), USDTIRT, and daily bars. 1m/15m bars only cover the last 7 days (API limit).
+**Caveats:** every bar before 2025-07-01 has volume = 0, and 2018–19 bars are flat. There is a 13-day hole
+(2025-06-18 → 2025-07-01). Historical spreads are unknown; today's are used.
+Development = 2020-01-01 → 2025-06-30 (66 thirty-day folds, parameters fixed). Holdout = 2025-07-01 → 2026-12-09,
+untouched. The backtester was checked against H9: on Binance 1h data with HL fees it reproduces H9
+(+0.265 R, t 2.19, 240 trades vs +0.25 R, t 2.12, 241).
+
+## Results (development period, net R per trade; t in brackets)
+
+| Hypothesis / variant | BTCIRT taker | BTCIRT maker | BTCUSDT taker | BTCUSDT maker | trades/day | gross R (before costs) | cost R |
+|---|---|---|---|---|---|---|---|
+| N1 trend, trailing stop, **spot long-only** | −0.10 (−1.5) | −0.11 (−1.7) | −0.10 (−1.5) | −0.10 (−1.4) | 0.35–0.38 | IRT +0.21, USDT +0.07…+0.09 | 0.32 / 0.17–0.19 |
+| N1 trend, trailing, margin long/short | −0.26 (−5.8) | −0.28 (−6.1) | −0.22 (−4.6) | −0.24 (−5.1) | 0.59–0.69 | +0.06…+0.08 / −0.04…0.00 | 0.34 / 0.20–0.23 |
+| N1 trend, partial + trail, spot | −0.21 (−4.0) | −0.21 (−4.1) | −0.20 (−3.9) | −0.18 (−3.6) | 0.35–0.38 | +0.11 / −0.02…−0.01 | 0.32 / 0.16–0.19 |
+| N1 trend, partial + trail, margin | −0.32 (−9.0) | −0.34 (−9.3) | −0.28 (−7.8) | −0.28 (−8.0) | 0.59–0.69 | ≈ 0 / −0.05…−0.09 | 0.34 / 0.20–0.22 |
+| N3 = H9 (book 1h/4h weekdays, 3R), spot | −0.44 (−4.2) | −0.53 (−5.1) | −0.39 (−3.8) | −0.32 (−2.9) | 0.14–0.17 | +0.15…+0.24 / −0.03…−0.01 | 0.68 / 0.31–0.36 |
+| N3 = H9, margin long/short | −0.58 (−6.9) | −0.63 (−7.6) | −0.48 (−6.0) | −0.43 (−5.2) | 0.24–0.25 | +0.10…+0.15 / −0.06…−0.05 | 0.73 / 0.37–0.43 |
+| N2 lead-lag | — | — | — | — | — | Nobitex lags Binance by 1–2 min (≈ 30 % of the move), catch-up after a ≥ 0.3 % move = 0.10–0.13 % | trigger not met (cost 0.31–0.54 %) → no strategy test |
+
+All 24 strategy rows fail the gate. Each fails expectancy, t, regimes, folds, max DD and cost stress. **No row
+qualified for the holdout** (rule: dev expectancy > 0 and t ≥ 1), so the 2025-07 → 2026-12 holdout is still
+untouched. Positive folds 12–35 %. Max DD at 0.5 % risk per trade: −37 % to −86 %. Regimes: only N1 spot-trail is positive in bull folds
+(+0.05…+0.12 R); every bear-fold result is −0.29…−1.25 R.
+
+## Verdict
+
+1. **No system passes on Nobitex costs**, and none is close. The best rows (N1 spot with a trailing stop) lose about
+   0.10 R per trade. Before costs they made +0.21 R (BTCIRT) and +0.07–0.09 R (BTCUSDT); costs took
+   0.32 R and 0.17–0.19 R.
+2. **Fees are the wall.** At a typical 1.7–1.8 % swing stop, BTCIRT's 0.25 %-per-side fee costs ~0.3 R per trade.
+   BTCUSDT is cheaper (0.13 % taker), but the gross edge there is smaller. Break-even for N1-spot-trail on BTCIRT
+   would need a round trip ≤ ~0.38 %, i.e. roughly the VIP3 tier (1–5 billion toman of 30-day volume). That is out of
+   reach for a ~$100 account.
+3. **Margin/short side makes it worse.** Shorts lose: BTCIRT's long drift comes from rial devaluation plus BTC.
+   The margin extension fee adds ~0.02 R. Long-only spot is the less bad mode.
+4. **N3 (the H9 candidate) does not transfer.** Its 0.25–1 % structural stops make Nobitex fees cost 0.31–0.73 R
+   per trade. Also, pre-2025 Nobitex bars have no volume, so its volume filters were inactive in development
+   (a data limit, reported rather than patched).
+5. **Lead-lag is real but too small.** Nobitex follows Binance with a ~1–2 minute delay. The catch-up is a quarter
+   to a third of the round-trip cost.
+6. Frequency: N1 0.35–0.7 trades/day, N3 0.15–0.25/day.
+
+**Recommended next step:** do not trade Nobitex with these systems, not even on paper as a money test. Two
+things could change the picture, and both should be pre-registered as new hypotheses:
+(a) a much slower, lower-turnover system, e.g. daily-bar trend on BTCIRT spot with fewer than ~2 trades/month, where
+0.5 % round trips are small next to multi-week moves (the BTCIRT rial-devaluation drift helps long-only);
+(b) checking whether Hamed's account gets lower personal fees (VIP tier, maker rebates) or larger leverage. Both
+need his account information, which we did not access. Meanwhile the existing H9/HL-direct question (H8) is still
+the only route where a candidate cleared the gate.
+
+### خلاصه فارسی
+
+- **هدف:** نوسان‌گیری بیت‌کوین در نوبیتکس، هم اسپات (فقط خرید) و هم تعهدی (خرید و فروش).
+- **کارمزد واقعی:** با حساب ~۱۰۰ دلاری در سطح پایه هستیم. بازار تومانی ۰٫۲۵٪ برای هر طرف (میکر و تیکر یکسان)،
+  بازار تتری ۰٫۱۰٪ میکر و ۰٫۱۳٪ تیکر. در تعهدی هم همین کارمزد است، به‌علاوهٔ کارمزد تمدید (۰٫۰۵٪ روزانه، هر ۸ ساعت،
+  فقط وقتی ظرفیت استخر پر باشد) و سهم ۰٫۵٪ استخر از سود برای هر روز تمدید. اهرم عمومی تا ۵ برابر است و برای سطح یک تا ۲ برابر.
+  فروش تعهدی (شورت) روی BTCIRT و BTCUSDT فعال است.
+- **نقدشوندگی:** اسپرد حدود ۳ تا ۵ واحد پایه است. برای حساب کوچک لغزش مسئله نیست؛ مسئلهٔ اصلی کارمزد است.
+  رفت‌وبرگشت تومانی حدود ۰٫۵۵٪ و تتری حدود ۰٫۳۱٪ می‌شود.
+- **نتیجه:** ۲۴ نسخهٔ از پیش ثبت‌شده آزمایش شد (سیستم روند ۱ساعته/۴ساعته با حد ضرر ATR و حد ضرر متحرک، و کاندید H9).
+  **هیچ‌کدام از دروازهٔ پذیرش رد نشد.** بهترین نسخه (اسپات، فقط خرید، حد ضرر متحرک) قبل از کارمزد حدود ۰٫۲R سود
+  داشت، ولی کارمزد ۰٫۳۲R آن را خورد و نتیجه حدود ۰٫۱۰R- در هر معامله شد. شورت و تعهدی نتیجه را بدتر کرد.
+- **تأخیر قیمت نوبیتکس نسبت به بایننس:** واقعی است (۱ تا ۲ دقیقه)، ولی بازگشت قیمت فقط ۰٫۱ تا ۰٫۲٪ است، که از کارمزد
+  کمتر است؛ پس قابل معامله نیست.
+- **داده‌ها:** کندل‌های نوبیتکس پیش از تیر ۱۴۰۴ حجم صفر دارند و یک وقفهٔ ۱۳روزه در خرداد/تیر ۱۴۰۴ هست.
+  کندل ۱ دقیقه‌ای فقط برای ۷ روز اخیر موجود است.
+- **پیشنهاد:** فعلاً با این سیستم‌ها در نوبیتکس معامله نکنیم. دو راه بررسی‌شدنی:
+  (۱) سیستم روند روزانه با معاملات خیلی کم روی BTCIRT اسپات؛
+  (۲) بررسی کارمزد و اهرم واقعی حساب شما (سطح VIP یا تخفیف)، که نیاز به اطلاعات حساب دارد و ما به آن دسترسی نداشتیم.
+
+---
+
 # H14 untouched-period replication of H9 (2026-12-10)
 
 **Run:** `scripts/run_h14.py` — one pre-registered run of H9 `book_1h_4h_weekdays` (parameters unchanged) on

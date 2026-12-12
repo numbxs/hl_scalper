@@ -42,7 +42,7 @@ Paper trading (≥ 4 weeks, ≥ 30 trades, live slippage within 1.5× the model)
 | H8 | **Fee route**: HL direct (or PerpX with referral + maker-only) | idea | every edge seen so far is < PerpX's ≈0.3–0.5 R round-trip fee | blocking question for Hamed: is HL direct from a non-Iran VM possible? |
 | H9 | Weekday 1h/4h on full 2022-2026 (≈5 yr) as one pre-registered test, HL fees | **passes gate 1–8 on HL-direct fees only — candidate, awaiting decision (not promoted)** | 2026-12-09, 55 folds: −0.02 (t −0.17) / +0.25 (t 2.12), 241; hl_maker +0.28 (t 2.33, 236); perpx_maker +0.01 (t 0.08). HL: 3/3 regimes, 64 % folds +, DD −5.5 %, stress +0.18. Item 8 met by H14 (2026-12-10), but with only 27 trades | needs H8 (HL-direct route) before paper; Hamed to decide |
 | H10 | Wider stops (1–3 %) with lower leverage (≤5×), 4h/1d trend following | rejected | 2026-12-11, 55 folds, 4 pre-registered variants: 4h/1d structure −0.18 / −0.07 (t −0.56, 163); ATR2 −0.23 / −0.14 (139); weekdays −0.29 / −0.19 (141); 1h/1d −0.15 / −0.01 (t −0.13, 537), hl_maker −0.005. Fees fall to 0.03–0.06 R (HL) at 1.6–2.2 % stops, but gross edge is −0.02…+0.05 R; only bull folds positive; stress < 0 everywhere. No row qualified for the 2020–21 replication | — (wide stops remove the fee problem but reveal no gross edge) |
-| H11 | Funding carry (delta-neutral or skewed) | idea | — | different return profile (not 3:1 TP/SL) |
+| H11 | Funding carry (delta-neutral or skewed) | running (pre-registered 2026-12-12) | — | different return profile (not 3:1 TP/SL) |
 | H12 | HL-native data (recorder book/trades) for microstructure signals | idea | data collection only so far | revisit after ≥ 60 days recorded |
 | H13 | Multiple-testing control: report Deflated Sharpe / Bonferroni-style t per batch | idea (helper added) | 45 (experiment, variant) tests / 152 index rows after H10; Bonferroni one-sided 5 % t ≈ 3.06 (`experiment.multiple_testing_context`) | Deflated Sharpe still to add |
 | H14 | Untouched-period replication of H9 (book 1h/4h weekdays, params unchanged) on Binance USD-M BTCUSDT 1m (archive starts 2019-12-31, so 2020-01 → 2021-12) | **done — replicates on HL fees (item 8 met), low power** | 2026-12-10, 20 folds: +0.19 (t 0.49) / +0.48 (t 1.25), 27; hl_maker +0.61 (t 1.52, 26); perpx_maker +0.32 (t 0.79). Standalone fails trades/t/folds (25 % +); HL bull −0.09 | — |
@@ -120,6 +120,61 @@ Next Nobitex ideas (not yet pre-registered): N4 daily-bar trend on BTCIRT spot, 
 
 Multiple testing: N1 + N3 = 24 rows; with ~24 tries, one t ≈ 2 is expected by chance, so a single pass
 without holdout replication is not a result.
+
+## H11 — pre-registration 2026-12-12 (written and committed before any H11 strategy run)
+
+**Question:** does the perp funding premium (Binance USD-M BTCUSDT funding as proxy for HL BTC-PERP; mean ≈ 11.6 % apr, median
+9.6 %) pay for a delta-neutral carry (short perp + long spot, 1:1 notional) after the round-trip fees of the four
+fee models? Only descriptive statistics of the funding series were looked at before this entry (no strategy P&L).
+Runner: `hl_scalper.research.carry` (successor built on `experiment.FEE_MODELS`, `GATE`, `t_stat`, `make_folds`,
+`regime_of`) driven by `scripts/run_h11.py`. Skewed/directional carry (long perp when funding < 0) is **not** tested
+(needs a price-risk model; left as H11b).
+
+**Adaptation of the R framework (carry has no 3:1 TP/SL):**
+- return unit = fraction of one leg's notional; **1R := 1 % of leg notional** (the live SL cap). Net exp R = mean net
+  return per episode / 1 %. So gate item 3 (≥ +0.10 R) = **≥ 10 bp of notional net per episode**.
+- **trade = one carry episode** (entry → exit), assigned to the fold of its exit. Gate item 2 (≥ 150 episodes) and
+  item 4 (t ≥ 2 on per-episode R) are applied **strictly**; a slow carry may fail item 2 structurally — that is
+  reported as a fail, and an extra (non-gate) fold-level t and daily-return Sharpe/t are shown for context.
+- item 5: a fold's net R = funding received in the fold − costs of entry/exit events in the fold (÷1 %); "positive
+  fold" needs net > 0 (a fold spent flat is not positive); regime = BTC return of the fold ±5 % as in the runner,
+  regime "positive" = mean fold net R > 0.
+- item 6: continuous compounding account over the whole OOS span, capital split 50/50 spot/perp margin (1x), account
+  return = 0.5 × leg return; max DD ≤ 20 %.
+- item 7: all fees and slippage ×1.5, funding unchanged; mean episode R ≥ 0.
+- Hedge assumed perfect (basis P&L ignored) and no counterparty/transfer risk; a basis sensitivity (Binance premium
+  index, 2025-01 → 2026-11 only, non-gate) is reported. Spot-leg fee proxy: the **same fee schedule as the perp leg**
+  of the model (PerpX has no spot; HL spot fees are not verified here). Maker models assume all 4 legs fill as maker
+  (no fill risk modelled — optimistic).
+
+**Mechanics (fixed):** settlements at 00/08/16 UTC; decision at settlement k uses rates ≤ k and takes effect for k+1
+(no look-ahead); a position earns the rate of every settlement it holds across; cost per leg = fee + 0.5 bp slippage,
+2 legs on entry, 2 on exit; forced flat at the end of the OOS span.
+
+**Variants (exactly these 4, no tuning; trailing average of the last L settlements, annualised ×1095):**
+
+| variant | rule |
+|---|---|
+| `h11_always` | benchmark: in from the first OOS settlement to the end (1 episode) |
+| `h11_thr_3d_15_5` | L = 9 (3 d); enter if avg > 15 % apr, exit if < 5 % |
+| `h11_thr_3d_8_0` | L = 9; enter if > 8 %, exit if < 0 % |
+| `h11_thr_7d_12_3` | L = 21 (7 d); enter if > 12 %, exit if < 3 % |
+
+**Fee models:** `perpx_taker`, `perpx_maker`, `hl_taker`, `hl_maker` (leg costs: 0.145+0.005, 0.115+0.005,
+0.045+0.005, 0.015+0.005 %; round trip = 4 legs).
+
+**Development period:** OOS span of the H9 fold grid on 2022-01-01 → 2026-11-30 (funding data end 2026-11-30):
+folds of 30 days, first test start = 2022-01-01 + 122 d (train 120 d is unused by fixed-rule variants but keeps the
+grid identical to H9/H10). Regimes from Binance 1m BTCUSDT closes.
+
+**Gate:** items 1–7 as defined above (`experiment.GATE` on the mapped metrics). **Item 8:** untouched period
+2020-01-01 → 2021-12-31 (funding series + 1m price file, same grid rule), run once, for variants having a development
+row with net exp > 0 and t ≥ 1 (t = episode t if ≥ 30 episodes, else fold-level t); replication = same sign and t ≥ 1.
+Caveat: 2020–21 funding was unusually high (bull); a replication there says little about 2022+ regimes.
+**Non-gate robustness (reported, not indexed):** Hyperliquid's own hourly funding (2023-05-12 →) summarised as 8h
+sums for the same variants over its span; basis sensitivity as above.
+
+Multiple testing: index has 45 tests before H11; this adds 4 (16 rows).
 
 ## Cadence
 

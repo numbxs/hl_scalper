@@ -156,7 +156,8 @@ def evaluate_signals(df: pd.DataFrame, sig_sets: list[tuple[dict, pd.DataFrame]]
          "avg_sl_pct": float(t["sl_pct"].mean() * 100) if n else None,
          "avg_hold_h": float(t["hold_min"].mean() / 60) if n else None,
          "fee_r": float((t["gross_r"] - t["r"]).mean()) if n else None,
-         "fold_rows": wf.fold_rows}
+         "fold_rows": wf.fold_rows,
+         "r_series": t["r"].to_numpy(dtype=float) if n else np.array([], float)}   # per-trade net R (H13 DSR)
     m.update(GATE.evaluate(m))
     return m
 
@@ -209,6 +210,72 @@ def multiple_testing_context(index_csv: str | Path, alpha: float = 0.05) -> dict
     return {"tests": n, "rows": int(len(d)), "bonferroni_t": float(NormalDist().inv_cdf(1 - alpha / max(n, 1)))}
 
 
+EULER_GAMMA = 0.5772156649015329
+
+
+def sharpe_moments(r) -> dict:
+    """Per-observation (not annualised) Sharpe of a return series plus the moments PSR needs.
+
+    ``sr`` = mean / std (ddof=1); ``skew`` / ``kurt`` = population-moment skewness and Pearson kurtosis (normal = 3)."""
+    r = np.asarray(r, float)
+    T = len(r)
+    if T < 3 or r.std(ddof=1) == 0:
+        return {"T": T, "sr": None, "skew": None, "kurt": None}
+    c = r - r.mean()
+    m2 = float(np.mean(c ** 2))
+    return {"T": T, "sr": float(r.mean() / r.std(ddof=1)), "skew": float(np.mean(c ** 3) / m2 ** 1.5),
+            "kurt": float(np.mean(c ** 4) / m2 ** 2)}
+
+
+def probabilistic_sharpe(sr: float, T: int, skew: float = 0.0, kurt: float = 3.0, sr_star: float = 0.0) -> float:
+    """H13: Probabilistic Sharpe Ratio (Bailey & López de Prado 2012/2014), P(true SR > sr_star).
+
+    PSR = Phi((sr - sr_star) * sqrt(T - 1) / sqrt(1 - skew*sr + (kurt - 1)/4 * sr^2)); all in per-observation units."""
+    from statistics import NormalDist
+    den = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr
+    if T < 2 or den <= 0:
+        return float("nan")
+    return float(NormalDist().cdf((sr - sr_star) * math.sqrt(T - 1) / math.sqrt(den)))
+
+
+def expected_max_sharpe(n_trials: int, var_sr: float) -> float:
+    """H13: SR0 = E[max of N trial Sharpes | all true SR = 0] (Bailey & López de Prado 2014, eq. for DSR):
+    sqrt(V) * ((1 - g) * Phi^-1(1 - 1/N) + g * Phi^-1(1 - 1/(N e))), g = Euler-Mascheroni. N <= 1 -> 0."""
+    from statistics import NormalDist
+    if n_trials <= 1 or var_sr <= 0:
+        return 0.0
+    z = NormalDist().inv_cdf
+    return float(math.sqrt(var_sr) * ((1 - EULER_GAMMA) * z(1 - 1 / n_trials) + EULER_GAMMA * z(1 - 1 / (n_trials * math.e))))
+
+
+def deflated_sharpe(r, n_trials: int, var_sr: float) -> dict:
+    """H13: Deflated Sharpe Ratio of a per-trade R series = PSR(SR0) with SR0 = expected_max_sharpe(N, V).
+    Returns the moments, SR0, PSR(0) and DSR (``None`` if the series is too short / constant)."""
+    m = sharpe_moments(r)
+    sr0 = expected_max_sharpe(n_trials, var_sr)
+    out = {**m, "n_trials": int(n_trials), "var_sr": float(var_sr), "sr0": sr0, "psr0": None, "dsr": None}
+    if m["sr"] is not None:
+        out["psr0"] = probabilistic_sharpe(m["sr"], m["T"], m["skew"], m["kurt"], 0.0)
+        out["dsr"] = probabilistic_sharpe(m["sr"], m["T"], m["skew"], m["kurt"], sr0)
+    return out
+
+
+def trial_sharpes(index_csv: str | Path, fee_model: str, exclude_prefixes: tuple[str, ...] = ()) -> pd.Series:
+    """H13: per-trade Sharpe (t_stat / sqrt(trades)) of every (experiment, variant) trial in the index at one fee model.
+
+    Nobitex rows map by side (``nobitex_taker`` for *_taker, ``nobitex_maker`` for *_maker). Trials without a matching
+    row or with an undefined t are dropped; experiments whose name starts with one of ``exclude_prefixes`` are skipped."""
+    d = pd.read_csv(index_csv)
+    side = fee_model.rsplit("_", 1)[-1]
+    d = d[(d["fee_model"] == fee_model) | (d["fee_model"] == f"nobitex_{side}")]
+    if exclude_prefixes:
+        d = d[~d["experiment"].str.startswith(tuple(exclude_prefixes))]
+    d = d[d["t_stat"].notna() & (d["trades"] >= 2)].drop_duplicates(["experiment", "variant"], keep="last")
+    sr = d["t_stat"] / np.sqrt(d["trades"])
+    sr.index = pd.MultiIndex.from_frame(d[["experiment", "variant"]])
+    return sr.astype(float)
+
+
 def _write(spec, res, folds, regimes, out_dir: Path, date: str, exec_cfg, risk: RiskConfig = RiskConfig()):
     reg_counts = pd.Series(list(regimes.values())).value_counts().to_dict()
     lines = [f"# Experiment {date} · {spec.name}", "", f"**Family:** {spec.family}  ", f"**Hypothesis:** {spec.hypothesis}", "",
@@ -238,7 +305,7 @@ def _write(spec, res, folds, regimes, out_dir: Path, date: str, exec_cfg, risk: 
               "Multiple testing: every row here is one more hypothesis tested; see reports/experiments/index.csv for the running count."]
     (out_dir / f"{date}_{spec.name}.md").write_text("\n".join(lines) + "\n")
     idx = out_dir / "index.csv"
-    rows = res.drop(columns=["fold_rows", "checks", "regime_exp"]).assign(
+    rows = res.drop(columns=["fold_rows", "checks", "regime_exp", "r_series"], errors="ignore").assign(
         date=date, experiment=spec.name, family=spec.family,
         failed=[",".join(k for k, ok in c.items() if not ok) for c in res["checks"]],
         regime_exp=[";".join(f"{k}:{_f(v, 3)}" for k, v in d.items()) for d in res["regime_exp"]])

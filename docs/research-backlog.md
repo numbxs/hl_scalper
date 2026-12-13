@@ -176,6 +176,40 @@ sums for the same variants over its span; basis sensitivity as above.
 
 Multiple testing: index has 45 tests before H11; this adds 4 (16 rows).
 
+## H13 — pre-registration 2026-12-13 (written and committed before any DSR number was computed)
+
+**Question:** after accounting for the number of (experiment, variant) trials run so far, does the strongest row
+(H9) still look like more than the best of many noisy trials? Method: **Deflated Sharpe Ratio** (Bailey & López de
+Prado 2014), implemented in `hl_scalper.research.experiment` next to `multiple_testing_context`. Reporting only:
+the promotion gate (items 1–8) is **not** changed, nothing is promoted, H9 stays "candidate, not promoted".
+
+**Definitions (fixed here):**
+
+- Return series = per-trade net R of the candidate row (H11: per-episode net R, its pre-registered R adaptation).
+  SR̂ = mean / std (ddof = 1), not annualised; T = number of trades; γ̂3 = sample skewness, γ̂4 = sample kurtosis
+  (Pearson, normal = 3), both biased (population-moment) estimators.
+- PSR(SR*) = Φ( (SR̂ − SR*) · √(T − 1) / √(1 − γ̂3·SR̂ + (γ̂4 − 1)/4 · SR̂²) ).
+- SR0 = √V · ( (1 − γ)·Φ⁻¹(1 − 1/N) + γ·Φ⁻¹(1 − 1/(N·e)) ), γ = Euler–Mascheroni ≈ 0.5772; DSR = PSR(SR0).
+- **N** = number of distinct (experiment, variant) pairs in `reports/experiments/index.csv` at run time
+  (53 after H11). H13 adds no new strategy trials, so it appends **no** index rows and does not change N.
+- **V** = variance (ddof = 1) of the per-trade Sharpe of the trials, each trial's SR = t_stat / √trades from its
+  index row **at the same fee model as the candidate** (Nobitex rows: `nobitex_taker` for taker models,
+  `nobitex_maker` for maker models; trials without such a row, or with undefined t, e.g. 1-episode rows, are left
+  out of V but still count in N).
+- Primary V uses all trials (incl. H11 per-episode and Nobitex rows). **Sensitivity (reported, not decisive):**
+  (a) V from trade-R Binance/HL trials only (excluding H11 and Nobitex), (b) N = 184 index rows instead of 53,
+  (c) PSR(0) (no deflation) and the Bonferroni t from `multiple_testing_context`.
+
+**Candidates (no tuning; existing runners/parameters re-run unchanged only to recover the per-trade series):**
+H9 `book_1h_4h_weekdays` 2022–2026 under `perpx_taker`, `perpx_maker`, `hl_taker`, `hl_maker` (`scripts/run_h9.py`
+spec, `write=False`); H14 replication (same variant, 2019-09 → 2021-12, `scripts/run_h14.py` spec); H11
+`h11_thr_3d_8_0` development rows (`scripts/run_h11.py` simulator). Reproduction check: re-runs must match the index
+row (trades, net exp R, t) to 3 decimals; otherwise the mismatch is reported and the row is flagged.
+
+**Decision rule:** a candidate row "survives multiple testing" iff **DSR ≥ 0.95** under the primary N and V. The
+verdict is recorded in the report/backlog whatever it is; it can only add a caveat (or remove one) — it can never
+promote. H14 is a replication on an untouched period (one trial), so its DSR is shown for context only.
+
 ## Cadence
 
 - **Daily:** `cd /workspace/trader-bot && scripts/ops_check.sh` (health + paper stats; restarts dead services).

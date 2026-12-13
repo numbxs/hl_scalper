@@ -260,17 +260,18 @@ def deflated_sharpe(r, n_trials: int, var_sr: float) -> dict:
     return out
 
 
-def trial_sharpes(index_csv: str | Path, fee_model: str, exclude_prefixes: tuple[str, ...] = ()) -> pd.Series:
+def trial_sharpes(index_csv: str | Path, fee_model: str, exclude_prefixes: tuple[str, ...] = (), min_trades: int = 2) -> pd.Series:
     """H13: per-trade Sharpe (t_stat / sqrt(trades)) of every (experiment, variant) trial in the index at one fee model.
 
     Nobitex rows map by side (``nobitex_taker`` for *_taker, ``nobitex_maker`` for *_maker). Trials without a matching
-    row or with an undefined t are dropped; experiments whose name starts with one of ``exclude_prefixes`` are skipped."""
+    row or with an undefined t are dropped; experiments whose name starts with one of ``exclude_prefixes`` are skipped.
+    ``min_trades`` drops tiny-sample rows whose t is numerically degenerate (e.g. 4 near-identical losses -> t = -119)."""
     d = pd.read_csv(index_csv)
     side = fee_model.rsplit("_", 1)[-1]
     d = d[(d["fee_model"] == fee_model) | (d["fee_model"] == f"nobitex_{side}")]
     if exclude_prefixes:
         d = d[~d["experiment"].str.startswith(tuple(exclude_prefixes))]
-    d = d[d["t_stat"].notna() & (d["trades"] >= 2)].drop_duplicates(["experiment", "variant"], keep="last")
+    d = d[d["t_stat"].notna() & (d["trades"] >= max(min_trades, 2))].drop_duplicates(["experiment", "variant"], keep="last")
     sr = d["t_stat"] / np.sqrt(d["trades"])
     sr.index = pd.MultiIndex.from_frame(d[["experiment", "variant"]])
     return sr.astype(float)

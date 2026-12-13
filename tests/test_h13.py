@@ -65,3 +65,4 @@ def test_trial_sharpes(tmp_path):
     assert s[("A", "v")] == pytest.approx(0.2) and s[("B", "w")] == pytest.approx(0.2) and s[("N1_x", "n")] == pytest.approx(-0.1)
     assert len(E.trial_sharpes(f, "hl_taker", exclude_prefixes=("N",))) == 2
     assert len(E.trial_sharpes(f, "hl_maker")) == 1
+    assert list(E.trial_sharpes(f, "hl_taker", min_trades=20).index) == [("A", "v"), ("B", "w")]

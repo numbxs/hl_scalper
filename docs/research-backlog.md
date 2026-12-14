@@ -219,3 +219,73 @@ Disclosed deviation: the pre-registered V is dominated by H1 `book_4h_1d` (4 tra
 - **Daily:** `cd /workspace/trader-bot && scripts/ops_check.sh` (health + paper stats; restarts dead services).
 - **Weekly:** one pre-registered batch (≤ 5 variants), report + index row, update this table.
 - **Monthly:** re-check paper stats against the backtest expectation of the promoted system (none yet).
+
+## N4 — pre-registration 2026-12-14 (written and committed before any N4 signal/P&L computation)
+
+**Question (backlog idea "N4 daily-bar trend on BTCIRT spot, < 2 trades/month"):** on *daily* bars, where a 2×ATR stop is
+several percent wide, fees become a small fraction of R; does a standard textbook trend rule then leave a positive net
+edge after real costs? Before this entry only file metadata (date ranges, gaps, flat early bars) of the daily files was
+looked at; no N4 signal, trade or P&L was computed.
+
+**Variants (exactly these 4, textbook defaults, no tuning, nothing changed after results):** Turtle-style Donchian
+channel breakouts (Faith, *Way of the Turtle*: System 1 = 20/10, System 2 = 55/20, initial stop 2N, N = 20-day ATR),
+each without and with a 200-day SMA trend filter.
+
+| variant | entry (at the daily close) | exit | filter |
+|---|---|---|---|
+| `n4_d20_10` | long if close > highest high of the prior 20 bars; short if close < lowest low of the prior 20 bars | long: close < lowest low of the prior 10 bars; short: close > highest high of the prior 10 bars; or the 2N stop | none |
+| `n4_d55_20` | long if close > highest high of the prior 55 bars; short if close < lowest low of the prior 55 bars | opposite 20-bar channel close, or the 2N stop | none |
+| `n4_d20_10_sma200` | as `n4_d20_10` | as `n4_d20_10` | long only if close > SMA200 (daily closes), short only if close < SMA200 |
+| `n4_d55_20_sma200` | as `n4_d55_20` | as `n4_d55_20` | same SMA200 filter |
+
+Channels exclude the signal bar. No pyramiding, no Turtle "skip after a winner" rule, no time stop, one position at a
+time. After an exit, a new entry needs a fresh breakout signal on a later bar (the bar after the exit bar at the earliest).
+
+**Execution / R (fixed):**
+- Signal known at the close of daily bar t, acted on at bar t+1. Taker entry = open[t+1] ± costs. Maker entry =
+  post-only limit at close[t], valid for bar t+1 only, filled only on trade-through (strictly beyond the limit).
+- **Initial stop = 2 × ATR20 (Wilder) at the signal close**, measured from the entry fill. The stop is checked inside
+  every bar including the entry bar; gaps fill at the open; stop exits pay taker costs + stop slippage.
+- Channel exit: decided at a close, executed at the next bar's open (taker costs). An open position at the end of the
+  evaluation window is closed at the last close of the window (taker costs).
+- **1R = initial stop distance × position notional**; per-trade R is net of all costs. Sizing: 0.5 % of equity per 1R;
+  spot notional ≤ 1× equity; perp notional ≤ 5× equity (at 0.5 % risk and multi-percent stops the cap never binds).
+  No SL clamp/skip (daily stops are not bounded to 0.25–1 % or 1–3 %). Research only; paper/live rules unchanged.
+- Nobitex: **spot, long only** (short signals ignored). Perp: long and short.
+- Indicators are computed on the full history (warm-up before the window); only trades *entered* inside the window count.
+
+**Tests:**
+- (a) **Nobitex** BTCIRT and BTCUSDT daily bars (`data/nobitex/*_D.parquet`, Tehran days starting 20:30 UTC), costs as
+  pre-registered for N1–N3 (base tier; BTCIRT 0.25 % maker/taker, BTCUSDT 0.10 % / 0.13 %; taker fills pay the frozen
+  half-spread BTCIRT 2.01 bp / BTCUSDT 2.64 bp + 2 bp, stop exits +5 bp more; maker = post-only one bar, trade-through).
+  Cost stress = all costs × 1.5. Development = 2020-01-01 → 2025-06-30 in consecutive 30-day folds (as N1/N3);
+  **holdout 2025-07-01 → last bar (still untouched) is run once, only for rows with development net exp > 0 and t ≥ 1.0**;
+  holdout confirmation = same sign and t ≥ 1. Rows: 4 variants × 2 markets × {nobitex_taker, nobitex_maker} = 16.
+- (b) **BTC perp**: Binance USD-M BTCUSDT 1m resampled to UTC daily bars (open first, high max, low min, close last).
+  Development = the H9/H10 sample (holdout file 2022-01-01 → 2024-12-31 + main file → 2026-12-05, pooled), evaluated on
+  the H9/H10 fold grid (120 d train → 30 d test rolled monthly; parameters fixed, so the 120 d train is unused).
+  Because positions are held for weeks, the simulation is **continuous** over the OOS span (no forced close at fold
+  ends); a trade belongs to the fold containing its entry. Fee models: `perpx_taker`, `perpx_maker`, `hl_taker`
+  (HL direct), `hl_maker`; slippage 0.5 bp (+1 bp on stops); maker models: maker entry fee, exits as taker except none are
+  targets; stress = fees and slippage × 1.5. Perp funding is not modelled (as in the H9/H10 engine). Rows: 4 × 4 = 16.
+  **Item 8:** untouched Binance 2019-12-31 → 2021-12-31 on the same grid rule, run once, only for variants with a
+  development row (any fee model) with net exp > 0 and t ≥ 1.0; replication = same sign and t ≥ 1.
+
+**Gate mapping (items 1–8, thresholds unchanged):**
+1. Walk-forward folds with parameters fixed before the run (above).
+2. ≥ 150 OOS trades, applied **strictly**. **Stated up front: structurally unreachable at this frequency.** The idea
+   itself says "< 2 trades/month"; 150 trades would need ≥ 75 months at 2/month, while the Nobitex development span is
+   ≈ 66 months and the perp OOS span ≈ 55 months (and long-only spot trades less). As in H11, a row with < 150 trades
+   is reported as **fail (item 2, structural)**; non-gate context is shown next to it: fold-level t (t of per-fold net R),
+   trades per month, and the account result.
+3. Net expectancy ≥ +0.10 R after the route's costs. 4. t ≥ 2 on per-trade net R.
+5. Positive in ≥ 2 of 3 regimes (fold market return ±5 %; regime positive = mean net R of trades entered in its folds > 0),
+   and net > 0 in more than half of the folds. **Primary (strict, as the perp runner and H11): all folds count, a fold
+   without a trade entry is not positive.** Context (non-gate): positive fraction among folds with ≥ 1 trade.
+6. Continuous-account max DD ≤ 20 % at 0.5 % risk. 7. Stress (costs × 1.5) expectancy ≥ 0.
+8. Holdout (Nobitex) / untouched 2020–21 (perp) as above.
+
+**Multiple testing:** the index holds 53 (experiment, variant) trials / 184 rows before N4. DSR and Bonferroni
+(H13 helpers `experiment.deflated_sharpe`, `probabilistic_sharpe`, `trial_sharpes`, `multiple_testing_context`; same
+definitions as the H13 pre-registration, including the disclosed post-hoc V from trials with ≥ 30 trades) are reported
+with this batch using the **updated N** after the N4 index rows are written. Reporting only; the gate is unchanged.

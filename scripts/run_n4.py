@@ -62,11 +62,23 @@ def nbx_folds(df, start, end):
     return [(a, b) for a, b in folds_30d(d.index[0], d.index[-1] + pd.Timedelta(hours=3, minutes=30))]
 
 
+def dev_rows(experiment: str) -> pd.DataFrame:
+    """Development rows of an N4 experiment: from the index if written, else from the saved dev run (data/n4_series)."""
+    idx = pd.read_csv(INDEX)
+    dev = idx[idx["experiment"] == experiment]
+    if len(dev):
+        return dev
+    d = pd.read_pickle(SERIES / "dev.pkl")
+    if experiment == EXP_NBX:
+        return pd.DataFrame([{"variant": f"{r.variant}@{r.market}", "fee_model": r.fee_model, "exp_r": r.metrics["exp_r"],
+                              "t_stat": r.metrics["t_stat"]} for r in d["nbx"]])
+    return d["perp"][["variant", "fee_model", "exp_r", "t_stat"]]
+
+
 def run_nobitex(stage: str) -> list[NRow]:
     rows, qualify = [], None
     if stage == "holdout":
-        idx = pd.read_csv(INDEX)
-        dev = idx[idx["experiment"] == EXP_NBX]
+        dev = dev_rows(EXP_NBX)
         qualify = set(dev[(dev["exp_r"] > 0) & (dev["t_stat"] >= 1.0)].apply(lambda r: (r["variant"], r["fee_model"]), axis=1))
         print("Nobitex holdout qualifying rows:", sorted(qualify) or "none", flush=True)
         if not qualify:
@@ -110,8 +122,7 @@ def run_perp(stage: str) -> pd.DataFrame:
     folds = perp_folds(daily)
     only = None
     if stage == "replication":
-        idx = pd.read_csv(INDEX)
-        dev = idx[idx["experiment"] == EXP_PERP]
+        dev = dev_rows(EXP_PERP)
         only = sorted(set(dev[(dev["exp_r"] > 0) & (dev["t_stat"] >= 1.0)]["variant"]))
         print("perp replication qualifying variants:", only or "none", flush=True)
         if not only:
@@ -178,6 +189,148 @@ def dsr_table() -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+# ---------------------------------------------------------------------------------------------------------- reports
+def _extra_nbx(rows: list[NRow]) -> list[str]:
+    L = ["", "## Context (non-gate)", "",
+         "| variant | market | costs | trades/month | median R | top-1 trade share of total R | fold t | +folds (folds with trades) | final equity (100 start) | exits |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for nr in rows:
+        m = nr.metrics
+        r = np.asarray(m["r_series"], float)
+        top = r.max() / r.sum() if len(r) and r.sum() != 0 else float("nan")
+        L.append(f"| {nr.variant} | {nr.market} | {nr.fee_model} | {E._f(m['trades_per_month'])} | {E._f(np.median(r) if len(r) else None)} | "
+                 f"{E._f(top)} | {E._f(m['fold_t'])} | {m['pos_fold_frac_active']:.0%} | {E._f(m['final_equity'], 1)} | "
+                 + ", ".join(f"{k} {v}" for k, v in m["reasons"].items()) + " |")
+    return L
+
+
+def _extra_perp(res: pd.DataFrame) -> list[str]:
+    L = ["", "## Context (non-gate)", "",
+         "| variant | fee model | long/short | trades/month | median R | top-1 trade share of total R | fold t | +folds (folds with trades) | final equity (100 start) | exits |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in res.itertuples():
+        s = np.asarray(r.r_series, float)
+        top = s.max() / s.sum() if len(s) and s.sum() != 0 else float("nan")
+        L.append(f"| {r.variant} | {r.fee_model} | {r.longs}/{r.shorts} | {E._f(r.trades_per_month)} | {E._f(np.median(s) if len(s) else None)} | "
+                 f"{E._f(top)} | {E._f(r.fold_t)} | {r.pos_fold_frac_active:.0%} | {E._f(r.final_equity, 1)} | "
+                 + ", ".join(f"{k} {v}" for k, v in r.reasons.items()) + " |")
+    return L
+
+
+def _regimes(items) -> list[str]:
+    L = ["", "## Regime split (net R per trade, trades by entry fold)", "", "| variant | market / fee model | bull | bear | range |", "|---|---|---|---|---|"]
+    for name, fm, re in items:
+        L.append(f"| {name} | {fm} | {E._f(re['bull'], 3)} | {E._f(re['bear'], 3)} | {E._f(re['range'], 3)} |")
+    return L
+
+
+def write_reports() -> None:
+    dev = pd.read_pickle(SERIES / "dev.pkl")
+    nb, pr = dev["nbx"], dev["perp"]
+    hp = SERIES / "holdout.pkl"
+    rp = SERIES / "replication.pkl"
+    hold = pd.read_pickle(hp)["nbx"] if hp.exists() else []
+    rep = pd.read_pickle(rp)["perp"] if rp.exists() else pd.DataFrame()
+    # ---- Nobitex
+    L = [f"# Experiment {DATE} · N4_nobitex_daily_trend", "", "**Family:** nobitex: daily-bar Donchian trend, spot long-only  ",
+         "**Hypothesis:** on daily bars a standard Donchian trend rule (20/10, 55/20, ± 200-day SMA filter) with a 2×ATR20 stop "
+         "makes Nobitex fees a small fraction of R and leaves a positive net expectancy on BTCIRT / BTCUSDT spot.", "",
+         "Pre-registered 2026-12-14 in `docs/research-backlog.md` (\"N4 — pre-registration 2026-12-14\", commit 3a45ef1) before any "
+         "N4 signal or P&L was computed; parameters unchanged. Simulator `hl_scalper.research.daily_trend`, runner `scripts/run_n4.py`.", "",
+         "Rules: long if the daily close > highest high of the prior 20 (55) bars; exit on a close < lowest low of the prior 10 (20) "
+         "bars, executed at the next open; initial stop 2 × ATR20 (Wilder) from the entry fill, checked intrabar (gaps at the open); "
+         "SMA variants: long only if close > SMA200. Spot, long only, one position, 0.5 % risk per 1R, notional ≤ 1× equity; "
+         "1R = initial stop distance × notional.", "",
+         "Costs: base tier as N1–N3 (BTCIRT 0.25 % maker/taker; BTCUSDT 0.10 % / 0.13 %), taker fills pay the frozen half-spread "
+         "(BTCIRT 2.01 bp, BTCUSDT 2.64 bp) + 2 bp, stop exits +5 bp; maker = post-only at the signal close for one daily bar, "
+         "trade-through. Stress = all costs × 1.5.", "",
+         f"Development: consecutive 30-day folds from {nb[0].metrics['window'][0]} to {nb[0].metrics['window'][1]} "
+         f"({nb[0].metrics['n_folds']} folds; the last partial stretch before 2025-06-30 is not a full fold). Trades are simulated "
+         "continuously and assigned to the fold of their entry. **Folds counted strictly: all folds, a fold without a trade entry is "
+         "not positive** (pre-registered). Nobitex daily bars are Tehran days (start 20:30 UTC).", ""]
+    for mkt in MARKETS:
+        d = load_nbx_daily(mkt)["close"]
+        a, b = d.loc["2020-01-01":"2025-06-30"], d.loc["2025-07-01":]
+        L.append(f"- {mkt}: buy & hold development {a.iloc[-1] / a.iloc[0] - 1:+.0%}, holdout {b.iloc[-1] / b.iloc[0] - 1:+.0%}")
+    L += ["", "## Development results", ""] + table(nb)
+    L += _regimes([(r.variant, f"{r.market} {r.fee_model}", r.metrics["regime_exp"]) for r in nb]) + _extra_nbx(nb)
+    q = sorted({(r.variant, r.market, r.fee_model) for r in nb if qualifies(r.metrics["exp_r"], r.metrics["t_stat"])})
+    L += ["", f"Holdout qualifiers (dev net exp > 0 and t ≥ 1): {len(q)} of {len(nb)} rows.", ""]
+    if hold:
+        L += ["## Holdout 2025-07-01 → last bar (one confirmatory run; this holdout had been untouched since N1–N3)", ""] + table(hold)
+        L += _regimes([(r.variant, f"{r.market} {r.fee_model}", r.metrics["regime_exp"]) for r in hold]) + _extra_nbx(hold)
+        L += ["", "| variant | market | costs | holdout net R | holdout t | item 8 (same sign, t ≥ 1) |", "|---|---|---|---|---|---|"]
+        for r in hold:
+            ok = qualifies(r.metrics["exp_r"], r.metrics["t_stat"])
+            L.append(f"| {r.variant} | {r.market} | {r.fee_model} | {E._f(r.metrics['exp_r'], 3)} | {E._f(r.metrics['t_stat'])} | {'yes' if ok else 'no'} |")
+    L += ["", "Gate: ≥ 150 trades, net expectancy ≥ +0.10 R, t ≥ 2, ≥ 2 of 3 regimes positive, > 50 % folds positive, max DD ≤ 20 %, "
+          "stress expectancy ≥ 0, parameters fixed before the run; holdout: same sign, t ≥ 1. Item 2 is structurally unreachable at "
+          "< 2 trades/month (pre-registered) and is reported as a fail."]
+    (OUT / f"{DATE}_N4_nobitex_daily_trend.md").write_text("\n".join(L) + "\n")
+    append_index(nb, EXP_NBX, "nobitex: daily-bar Donchian trend, spot long-only", DATE, OUT)
+    if hold:
+        append_index(hold, EXP_NBX_HOLD, "nobitex: daily-bar Donchian trend, spot long-only (holdout confirmation)", DATE, OUT)
+    # ---- perp
+    P = [f"# Experiment {DATE} · N4_perp_daily_trend", "", "**Family:** i: daily-bar trend (perp)  ",
+         "**Hypothesis:** the same pre-registered daily Donchian rules (long and short) are net positive as a BTC perp system "
+         "after PerpX / Hyperliquid costs.", "",
+         "Pre-registered 2026-12-14 in `docs/research-backlog.md` (commit 3a45ef1) before any N4 run; parameters unchanged. "
+         "Data: Binance USD-M BTCUSDT 1m (H9/H10 sample: holdout file 2022-01-01 → 2024-12-31 + main file → 2026-12-05) resampled to "
+         f"UTC daily bars. Fold grid = H9/H10 (120 d train → 30 d test, monthly): {pr.iloc[0]['n_folds']} folds, "
+         f"{pr.iloc[0]['window'][0]} → {pr.iloc[0]['window'][1]}. Continuous simulation, trade → fold of entry; all folds counted "
+         "(a fold without a trade entry is not positive). Long and short; notional ≤ 5× equity; slippage 0.5 bp (+1 bp stops); "
+         "maker models: maker entry fee, exits taker. Perp funding not modelled. Stress = fees and slippage × 1.5.", "",
+         "## Development results (OOS)", "",
+         "| variant | fee model | trades | /month | win | gross R | net R | t | +folds | regimes+ | max DD % | stress R | missed fills % | avg SL % | fee R | gate |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in pr.itertuples():
+        failed = [k for k, ok in r.checks.items() if not ok]
+        P.append(f"| {r.variant} | {r.fee_model} | {r.trades} | {E._f(r.trades_per_month)} | {E._f(r.win_rate)} | {E._f(r.gross_exp_r, 3)} | "
+                 f"**{E._f(r.exp_r, 3)}** | {E._f(r.t_stat)} | {r.pos_fold_frac:.0%} | {r.regimes_pos}/3 | {E._f(r.max_dd_pct, 1)} | "
+                 f"{E._f(r.stress_exp_r, 3)} | {E._f(r.missed_fill_pct, 0)} | {E._f(r.avg_sl_pct)} | {E._f(r.fee_r, 3)} | "
+                 f"{'PASS' if r.passed else 'fail: ' + ', '.join(failed)} |")
+    P += _regimes([(r.variant, r.fee_model, r.regime_exp) for r in pr.itertuples()]) + _extra_perp(pr)
+    qv = sorted(set(pr[(pr.exp_r > 0) & (pr.t_stat >= 1.0)].variant))
+    P += ["", f"Replication qualifiers (dev net exp > 0 and t ≥ 1, any fee model): {qv or 'none'}.", ""]
+    if len(rep):
+        P += ["## Item 8: untouched 2019-12-31 → 2021-12-31 (run once)", "",
+              "| variant | fee model | trades | net R | t | +folds | regimes+ | max DD % | stress R | item 8 (same sign, t ≥ 1) |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+        for r in rep.itertuples():
+            P.append(f"| {r.variant} | {r.fee_model} | {r.trades} | **{E._f(r.exp_r, 3)}** | {E._f(r.t_stat)} | {r.pos_fold_frac:.0%} | "
+                     f"{r.regimes_pos}/3 | {E._f(r.max_dd_pct, 1)} | {E._f(r.stress_exp_r, 3)} | {'yes' if qualifies(r.exp_r, r.t_stat) else 'no'} |")
+        P += _extra_perp(rep)
+    P += ["", "Gate as in docs/research-backlog.md; item 2 (≥ 150 trades) structurally unreachable at this frequency (pre-registered)."]
+    (OUT / f"{DATE}_N4_perp_daily_trend.md").write_text("\n".join(P) + "\n")
+    append_perp_index(pr, EXP_PERP, "i: daily-bar trend (perp)")
+    if len(rep):
+        append_perp_index(rep, EXP_PERP_REP, "i: daily-bar trend (perp), untouched 2020-21 replication")
+
+
+def write_dsr_report() -> None:
+    res = dsr_table()
+    f = E._f
+    N, rows, bt = int(res.N.iloc[0]), int(res.rows.iloc[0]), float(res.bonf_t.iloc[0])
+    L = ["", f"## Multiple testing: Deflated Sharpe / Bonferroni (H13 helpers, updated N = {N})", "",
+         f"N = {N} distinct (experiment, variant) trials in `reports/experiments/index.csv` after the N4 rows ({rows} rows); "
+         "V = variance of trial per-trade Sharpes at the same fee model (Nobitex rows by side), as pre-registered in H13. "
+         "Post-hoc V from trials with ≥ 30 trades (H13 disclosed sensitivity). Survives iff DSR ≥ 0.95 (primary). "
+         f"Bonferroni one-sided 5 % t for N = {N}: **{bt:.2f}**. Series reproduce the index rows: "
+         f"{'yes' if res.repro.all() else 'NO — check'}.", "",
+         "| experiment | variant | fee model | T | net R | SR̂ / trade | t | PSR(0) | SR0 | **DSR** | DSR (V ≥ 30 trades) | t ≥ Bonferroni |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in res.itertuples():
+        L.append(f"| {r.experiment} | {r.variant} | {r.fee_model} | {r.T} | {f(r.mean_r, 3)} | {f(r.sr, 3)} | {f(r.t)} | {f(r.psr0, 3)} | "
+                 f"{f(r.sr0, 3)} | **{f(r.dsr, 3)}** | {f(r.dsr_30, 3)} | {'yes' if r.t is not None and r.t >= bt else 'no'} |")
+    for name in (f"{DATE}_N4_nobitex_daily_trend.md", f"{DATE}_N4_perp_daily_trend.md"):
+        p = OUT / name
+        txt = p.read_text()
+        if "## Multiple testing: Deflated" in txt:
+            txt = txt[:txt.index("\n## Multiple testing: Deflated")] + "\n"
+        p.write_text(txt.rstrip("\n") + "\n" + "\n".join(L) + "\n")
+    print("\n".join(L))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     stage = sys.argv[1] if len(sys.argv) > 1 else "dev"
@@ -194,10 +347,15 @@ if __name__ == "__main__":
     elif stage == "replication":
         pr = run_perp("replication")
         pd.to_pickle({"perp": pr}, SERIES / "replication.pkl")
+    elif stage == "write":
+        write_reports()
     elif stage == "dsr":
         res = dsr_table()
         SERIES.mkdir(parents=True, exist_ok=True)
         res.round(5).to_csv(SERIES / "dsr.csv", index=False)
+        write_dsr_report()
         with pd.option_context("display.width", 250, "display.max_columns", 40):
             print(res.round(4).to_string(index=False))
     print(f"total {time.time() - t0:.0f}s", flush=True)
+
+

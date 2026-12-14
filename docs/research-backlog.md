@@ -46,6 +46,7 @@ Paper trading (≥ 4 weeks, ≥ 30 trades, live slippage within 1.5× the model)
 | H12 | HL-native data (recorder book/trades) for microstructure signals | idea | data collection only so far | revisit after ≥ 60 days recorded |
 | H13 | Multiple-testing control: report Deflated Sharpe / Bonferroni-style t per batch | done (reporting tool; gate unchanged) | 2026-12-13, pre-registered DSR (Bailey & López de Prado), N = 53 trials / 184 rows, rule DSR ≥ 0.95: **no row survives** (H9, H14, H11 `3d_8_0`, all 4 fee models; primary DSR 0.000 for all, V inflated by a degenerate 4-trade H1 row; post-hoc V from ≥ 30-trade trials: H9 HL 0.003–0.10). Bonferroni t 3.11. Helpers `experiment.deflated_sharpe` / `probabilistic_sharpe` / `trial_sharpes`, runner `scripts/run_h13.py` | report DSR + Bonferroni with every future batch; whether DSR becomes gate item 9 is Hamed's call |
 | H14 | Untouched-period replication of H9 (book 1h/4h weekdays, params unchanged) on Binance USD-M BTCUSDT 1m (archive starts 2019-12-31, so 2020-01 → 2021-12) | **done — replicates on HL fees (item 8 met), low power** | 2026-12-10, 20 folds: +0.19 (t 0.49) / +0.48 (t 1.25), 27; hl_maker +0.61 (t 1.52, 26); perpx_maker +0.32 (t 0.79). Standalone fails trades/t/folds (25 % +); HL bull −0.09 | — |
+| N4p | N4 rules as a BTC perp system (long/short) on Binance USD-M daily bars, H9/H10 grid 2022-05 → 2026-11 | rejected | 2026-12-14, 4 variants × 4 fee models: +0.24…+0.63 R, 19–49 trades, t 0.84–1.55, 2/3 regimes, folds + 16–31 %, DD −1.7…−3.2 %, stress > 0; fails trades (structural), t, folds. 2020-21 replication (3 qualifying variants): sign kept, t 0.89–1.00 < 1 → not replicated. DSR 0.000 | — |
 
 ## H10 — pre-registration 2026-12-11 (written and committed before any H10 run)
 
@@ -114,9 +115,10 @@ same sign and t ≥ 1.
 | N2 | Lead-lag: Nobitex BTCUSDT / BTCIRT lags Binance (and Hyperliquid) enough to trade after costs. **Step 1 (measurement only):** lead-lag of 1m returns (Binance USD-M archive vs Nobitex 1m, last 7 days) and of sub-second mids (Nobitex public websocket vs the HL recorder), cross-correlation at lags −5…+5 and the catch-up after large reference moves. **Step 2 only if** the mean Nobitex catch-up in the 1–5 min after a ≥ 0.3 % reference 1m move exceeds the taker round trip (BTCUSDT ≈ 0.26 % fees + spread; BTCIRT ≈ 0.50 % + spread) | step 2 rule if triggered: enter taker in the reference direction at the next Nobitex bar, exit after 5 min | **rejected at step 1**: Nobitex lags Binance by 1–2 min (β ≈ 0.24 at 1 min), but the catch-up after ≥ 0.3 % moves is 0.10 % (BTCUSDT) / 0.13 % (BTCIRT) < 0.31 % / 0.54 % costs → no strategy test |
 | N3 | H9 candidate unchanged on Nobitex costs: book 1h/4h signals (structure stop 0.25–1 %), Monday–Friday (UTC) only, fixed 3 R target, 72 h time stop | `fixed` exit; `spot` vs `margin` → 8 rows | **rejected**: −0.32…−0.63 R; costs 0.31–0.73 R per trade at 0.25–1 % stops. Note: pre-2025 Nobitex bars have volume 0, so the volume filters were inactive in development |
 
-Holdout 2025-07-01 → 2026-12-09 is **still untouched** (no row qualified).
+| N4 | Daily-bar Donchian trend on BTCIRT / BTCUSDT spot (20/10, 55/20, ± SMA200; 2×ATR20 stop) | **rejected (2026-12-14)**: no row passes; item 2 structural | 4 variants × 2 markets × taker/maker = 16 rows; dev 2020-01 → 2025-06: all positive, +2.6…+10.4 R, 13–30 trades, t 1.34–2.36, strict folds + 8–24 %, DD −0.7…−3.5 %, stress ≥ +2.5 R. Holdout (run once, all rows qualified): BTCIRT +3.1…+4.4 R (t 1.37–1.61, 4–6 trades) keeps sign; BTCUSDT −0.50…+0.00 R fails. DSR (N = 76) ≤ 0.34 | not promoted; BTCIRT long-only rides the rial drift, few trades |
+Holdout 2025-07-01 → 2026-12-09 was **untouched until N4** (no N1–N3 row qualified); N4 used it once on 2026-12-14 for its 16 qualifying rows, so it is now spent for Nobitex daily-trend ideas.
 
-Next Nobitex ideas (not yet pre-registered): N4 daily-bar trend on BTCIRT spot, < 2 trades/month (fees small next to multi-week moves); N5 re-run N1 with Hamed's real fee tier / maker rebate if lower (needs account info).
+Next Nobitex ideas (not yet pre-registered): ~~N4 daily-bar trend on BTCIRT spot~~ (tested 2026-12-14, rejected); N5 re-run N1 with Hamed's real fee tier / maker rebate if lower (needs account info).
 
 Multiple testing: N1 + N3 = 24 rows; with ~24 tries, one t ≈ 2 is expected by chance, so a single pass
 without holdout replication is not a result.
@@ -289,3 +291,13 @@ time. After an exit, a new entry needs a fresh breakout signal on a later bar (t
 (H13 helpers `experiment.deflated_sharpe`, `probabilistic_sharpe`, `trial_sharpes`, `multiple_testing_context`; same
 definitions as the H13 pre-registration, including the disclosed post-hoc V from trials with ≥ 30 trades) are reported
 with this batch using the **updated N** after the N4 index rows are written. Reporting only; the gate is unchanged.
+
+**N4 result (added after the runs, 2026-12-14):** reports `reports/experiments/2026-12-14_N4_nobitex_daily_trend.md` and
+`reports/experiments/2026-12-14_N4_perp_daily_trend.md`. No row passes the gate; nothing promoted. All 16 Nobitex rows and
+3 of 4 perp variants met the pre-registered qualification (dev exp > 0, t ≥ 1), so the Nobitex holdout and the perp
+2020–21 replication were each run once. Index after N4: 76 (experiment, variant) trials / 244 rows; Bonferroni t 3.21;
+primary DSR ≤ 0.34 for every N4 row (V still dominated by degenerate trials; post-hoc V ≥ 30-trade trials: BTCIRT
+`n4_d20_10` taker development 0.985, but that row fails gate items 2 and 5 and t 2.36 < 3.21). Disclosed process notes:
+the first holdout/replication invocation found no N4 rows in the index (they are written by the report step) and ran
+nothing; the guard was changed to read the saved development rows, then each stage ran once. The committed code had two
+small follow-up fixes (an unused variable) before any run.

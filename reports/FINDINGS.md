@@ -1,3 +1,38 @@
+# N4: daily-bar Donchian trend — Nobitex spot and BTC perp (2026-12-14)
+
+**Question:** on daily bars, where a 2×ATR stop is ~7 % wide, fees are a small fraction of R; does a standard trend rule then
+make money after real costs? Pre-registered in `docs/research-backlog.md` ("N4 — pre-registration 2026-12-14", commit 3a45ef1)
+before any N4 computation. 4 textbook variants: Turtle System 1 (20-day breakout / 10-day exit), System 2 (55/20), each ± a
+200-day SMA filter; initial stop 2 × ATR20; channel exit at the next open. Reports:
+`reports/experiments/2026-12-14_N4_nobitex_daily_trend.md`, `reports/experiments/2026-12-14_N4_perp_daily_trend.md`.
+
+| test | trades | net R / trade (t) | regimes + | folds + (strict) | max DD | stress | out-of-sample check |
+|---|---|---|---|---|---|---|---|
+| Nobitex BTCIRT spot, dev 2020-01 → 2025-06 (8 rows) | 13–29 | +2.55…+10.37 (t 1.47–2.36) | 1/3 (bull only) | 8–24 % | −1.1…−2.1 % | ≥ +2.5 | holdout 2025-07 → 2026-12: +3.09…+4.36 (t 1.37–1.61), 4–6 trades → sign kept |
+| Nobitex BTCUSDT spot, dev (8 rows) | 14–30 | +3.16…+5.34 (t 1.34–1.46) | 1–2/3 | 12–21 % | −0.7…−3.5 % | ≥ +3.1 | holdout: −0.50…+0.00 (t −1.33…0.00) → fails |
+| BTC perp, 2022-05 → 2026-11, 55 folds (16 rows) | 19–49 | PerpX taker +0.24…+0.59, HL taker +0.27…+0.62, HL maker +0.27…+0.63 (t 0.84–1.55) | 2/3 (range ≈ −1) | 16–31 % | −1.7…−3.2 % | ≥ +0.21 | 2020-21 replication (3 variants): +4.5…+7.7, t 0.89–1.00 → not replicated |
+
+**Verdict: no row passes the gate; nothing promoted.** As pre-registered, item 2 (≥ 150 trades) is structurally unreachable at
+0.2–0.9 trades/month and is reported as a fail; item 5 also fails everywhere under the strict fold count (most months have no
+trade entry). The fee idea worked: costs are only 0.01–0.10 R per trade. What remains is a lumpy trend-following payoff: a few
+long trends carry the total (top trade = 30–75 % of total R on Nobitex), and the t-stats stay below 2 except BTCIRT 20/10.
+The BTCIRT rows are long-only exposure to the rial-devaluation drift (BTCIRT +51 % over the holdout while BTCUSDT fell 56 %),
+with 4–6 holdout trades. Closest rows: BTCIRT `n4_d20_10` taker (+2.74 R, t 2.36, holdout +3.36 R t 1.61; fails trades,
+regimes, folds) and perp `n4_d20_10_sma200` HL maker (+0.63 R, t 1.55; replication t 1.00).
+**Multiple testing:** index now 76 trials / 244 rows, Bonferroni t 3.21 (no N4 row reaches it). Primary DSR ≤ 0.34 for every
+N4 row (V still dominated by degenerate trials). With the post-hoc V from ≥ 30-trade trials, BTCIRT `n4_d20_10` taker reaches
+0.985 in development, but that is not decisive and the row fails gate items 2 and 5.
+The Nobitex holdout 2025-07 → 2026-12 is now spent. H9 on HL fees remains the only candidate (waiting on H8, DSR caveat).
+
+### خلاصه فارسی
+
+- **پرسش:** روی نمودار روزانه، با حد ضرر ۲ برابر ATR (حدود ۷٪)، کارمزد سهم کوچکی از R می‌شود؛ آیا یک قانون روندگیری استاندارد (شکست کانال دانچیان ۲۰/۱۰ و ۵۵/۲۰، با و بدون فیلتر میانگین ۲۰۰ روزه) بعد از کارمزد واقعی سود می‌دهد؟ ۴ نسخه پیش از هر محاسبه ثبت و commit شد.
+- **نوبیتکس اسپات (فقط خرید):** در دورهٔ توسعه (۲۰۲۰ تا ۲۰۲۵) همهٔ ۱۶ ردیف مثبت بودند (+۲٫۶ تا +۱۰٫۴ R)، اما فقط ۱۳ تا ۳۰ معامله داشتند. در هولدآوت ۲۰۲۵–۲۰۲۶، BTCIRT مثبت ماند (۴ تا ۶ معامله)، ولی BTCUSDT منفی یا صفر شد.
+- **پرپ بیت‌کوین (خرید و فروش):** همهٔ ۱۶ ردیف مثبت بودند (+۰٫۲۴ تا +۰٫۶۳ R) با t بین ۰٫۸ تا ۱٫۵۵. در تکرار روی دادهٔ دست‌نخوردهٔ ۲۰۲۰–۲۱ علامت مثبت ماند، اما t کمتر از ۱ بود.
+- **نتیجه:** هیچ ردیفی گیت را رد نمی‌کند. شرط ۱۵۰ معامله در این فرکانس ذاتاً دست‌نیافتنی است و بیشتر ماه‌ها معامله‌ای ندارند. کارمزد دیگر مشکل نیست، اما سود از چند روند بزرگ می‌آید. سود BTCIRT بیشتر از کاهش ارزش ریال است. چیزی به معاملهٔ آزمایشی ارتقا داده نشد.
+
+---
+
 # H13: multiple-testing control — Deflated Sharpe Ratio (2026-12-13)
 
 **Question:** after 53 (experiment, variant) trials, do the strongest rows still beat the best result one would expect from

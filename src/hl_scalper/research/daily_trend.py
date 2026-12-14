@@ -122,7 +122,7 @@ def simulate(df: pd.DataFrame, sig: pd.DataFrame, costs: BarCosts, entry_mode: s
                 out.append({"signal_ts": idx[i], "side": side, "missed": True})
                 i += 1
                 continue
-            px, fee_in, in_cost = lim, costs.maker, 0.0
+            px, fee_in = lim, costs.maker
         else:
             px, fee_in = o[j], costs.taker
             px = px * (1 + side * in_cost)

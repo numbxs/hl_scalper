@@ -125,7 +125,7 @@ def simulate(df: pd.DataFrame, sig: pd.DataFrame, costs: BarCosts, entry_mode: s
             px, fee_in = lim, costs.maker
         else:
             px, fee_in = o[j], costs.taker
-            px = px * (1 + side * in_cost)
+            px = px * (1 + side * (hs + slip))
         dist = stop_atr * atr[i]
         sl_pct = dist / px
         stop = px - side * dist

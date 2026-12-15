@@ -304,6 +304,77 @@ the first holdout/replication invocation found no N4 rows in the index (they are
 nothing; the guard was changed to read the saved development rows, then each stage ran once. The committed code had two
 small follow-up fixes (an unused variable) before any run.
 
+## H8 — resolved 2026-12-15 (owner decision)
+
+Hamed answered the H8 question on 2026-12-15: **yes, he can trade on Hyperliquid directly** (not through the PerpX /
+matriix builder fee). From now on the venue costs used for gate item 3 are the **HL-direct** fee models `hl_taker`
+(0.045 % taker on every leg) and `hl_maker` (maker entry / maker TP 0.015 %, SL taker 0.045 %), slippage 0.5 bp
+(+1 bp on stops) as before. Checked 2026-12-15 against the Hyperliquid fee docs
+(https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees): perps base tier 0 = taker 0.045 % / maker 0.015 %,
+unchanged from `backtest/fees.py`. PerpX rows stay in the index for the record but no longer decide anything.
+
+Unblocked by this: H9 (passes items 1–8 on HL fees, fails DSR) can be judged on its real venue costs, and HL-direct
+variants of H9 become worth testing (H15–H17 below). Not unblocked: live trading (needs a promoted system, ≥ 4 weeks
+paper, and Hamed's approval for order signing); nothing here designs any geo workaround. H9 stays **candidate, not
+promoted** until it survives multiple-testing deflation.
+
+## H15–H17 — pre-registration 2026-12-15 (written and committed before any H15/H16/H17 signal, trade or P&L was computed)
+
+**Goal:** use the HL-direct route to test, without parameter search, whether the H9 weekday 1h/4h trend edge (a) survives
+when perp funding is charged, (b) generalises to other liquid perps, and (c) gains statistical power from pooling assets.
+Only data availability (file listings / HTTP status of the Binance archive) was checked before this entry.
+
+**Rule (all three, unchanged from H9/H5a):** `book_signals(BookParams(htf_min=240, tf_min=60))` with
+`session_filter(weekdays_only=True)`; exec overrides `max_hold_bars=4320`, `maker_ttl_bars=60`; standard risk rules
+(0.5 % risk, 3:1, SL 0.25–1 %, notional ≤ 5× equity). No tuning.
+
+**Data:** Binance USD-M 1m klines as the perp price proxy (as in every BTC run). Development = 2022-01-01 → 2026-12-05
+(BTC: holdout file + main file pooled, as H9). Walk-forward 120 d train → 30 d test rolled monthly; parameters fixed, so
+every test fold is OOS. **Fee models: `hl_taker`, `hl_maker` only** (the real venue after H8).
+
+| ID | Hypothesis | Variant(s) (indexed trials) |
+|---|---|---|
+| H15 | H9 on BTC with perp funding included: the edge is not an artefact of ignoring funding. | `h15_h9_btc_funding` |
+| H16 | The unchanged H9 rule has positive net expectancy on other liquid perps (cross-asset generalisation, data never used by any earlier experiment). | `h16_ETH`, `h16_SOL`, `h16_XRP`, `h16_DOGE`, `h16_BNB`, `h16_LINK`, `h16_ADA`, `h16_AVAX`, `h16_LTC` — 9 trials, each judged alone |
+| H17 | Pooling the same rule over BTC + the 9 H16 assets raises trade count / power enough for the edge to be credible. | `h17_pool_ex_btc` (9 H16 assets), `h17_pool_all` (BTC + 9) — 2 trials |
+
+Universe fixed here: the 9 non-BTC assets are liquid HL perps that are also Binance USD-M USDT perps listed by
+2021-06. Assets = 12 indexed trials; with HL taker + maker rows = 24 index rows.
+
+**H15 funding (fixed):** Binance USD-M BTCUSDT funding (`data/derivs/binance_funding_full.parquet`, proxy for HL BTC
+funding) — H11 used the same proxy. A position pays/receives `−side × rate × notional_at_entry` at every settlement with
+`entry_time < settlement_time ≤ exit_time` (HL settles hourly, Binance 8-hourly; the 8h Binance rate is the funding paid
+over that 8h, so the per-trade sum is comparable). Funding in R = funding PnL / (size × |entry − sl_px|), added to net R.
+Stress: funding unchanged (as H11). Everything else as the H9 runner.
+
+**H16 per asset:** the H9 runner (`experiment.run_experiment`) unchanged on that asset's 1m series, same fold grid rule.
+Regime of a fold = that asset's own fold return ±5 %. Funding not included in H16/H17 rows (as H9); the funding drag
+measured by H15 on BTC is reported next to them as context.
+
+**H17 pooling (fixed):**
+- each asset is simulated on its own (one position per asset, its own risk-manager state), on the **BTC H9 fold grid**
+  (same 55 development folds); an asset trade belongs to the fold containing its entry.
+- pooled per-trade R series = all assets' OOS trades. Item 2 = pooled trade count. Item 4 = **primary t on the pooled
+  per-trade R** (as the gate text); because simultaneous trades on correlated coins are not independent, a
+  **cluster-robust t (clusters = fold × ISO week)** and a t on weekly pooled R sums are reported next to it, and a
+  pooled row whose cluster-robust t < 2 is **not** counted as passing item 4.
+- item 5: fold net = sum of R of trades entered in the fold, all 55 folds count (strict); regime = **BTC** fold return ±5 %.
+- item 6: one account, trades in exit-time order, equity ×= (1 + 0.005 × R) per trade (realised-at-exit approximation;
+  concurrent positions on several assets are allowed, so open risk can exceed 0.5 %).
+- item 7: fees and slippage ×1.5 on every asset.
+- DSR on the pooled per-trade series (same caveat about dependence).
+
+**Gate:** items 1–7 unchanged (`experiment.GATE`). **Item 8:** the untouched period for all three is Binance USD-M
+2019-12-31 → 2021-12-31 (BTC file exists; the 9 assets are fetched for the same span; assets listed later start at
+listing). Run **once**, only for variants with a development row (hl_taker or hl_maker) with net exp > 0 and t ≥ 1.0;
+replication = same sign and t ≥ 1 on that fee model (H17 pooled: also cluster t reported). H15 replication applies
+funding the same way (Binance funding from 2020-01). Variants that do not qualify leave 2020–21 unused by them.
+
+**Multiple testing:** index holds 76 (experiment, variant) trials / 244 rows before this batch; this batch adds 12 trials
+→ N = 88 if all are indexed; Bonferroni one-sided 5 % t for 88 ≈ 3.25. DSR (H13 definitions, primary V and the disclosed
+post-hoc V from ≥ 30-trade trials) reported with the updated N. DSR is reporting only unless Hamed makes it gate item 9;
+a row is called a **serious result** only if it passes items 1–8 and DSR ≥ 0.95 and Bonferroni.
+
 ## N5 — pre-registration 2026-12-15 (written and committed before any N5 P&L computation)
 
 **Trigger:** Hamed (2026-12-15) reported his real Nobitex account: **fee tier VIP2**, **user level 3**. The N5 idea listed

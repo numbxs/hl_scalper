@@ -444,3 +444,7 @@ N2 re-check at VIP2 costs (saved lead-lag measurement of 2026-12-10):
 |---|---|---|---|---|---|
 | BTCIRT | 0.125 % | 0.197 % | 0.460 % | 0.300 % | not met |
 | BTCUSDT | 0.101 % | 0.136 % | 0.313 % | 0.180 % | not met |
+
+## Combined multiple-testing count (2026-12-15)
+
+N5 and H15–H17 were each indexed from the post-N4 count of 76 (experiment, variant) trials, so their own logs stay as written (N5: 96 trials / Bonferroni t 3.28; H15–H17: 90 trials / Bonferroni t 3.26). Counted together: 76 + 20 (N5) + 14 (H15–H17, including replication) = **110** trials, 312 index rows. The Bonferroni one-sided 5 % t threshold for N = 110 is **3.32** (`NormalDist().inv_cdf(1 − 0.05/110)`). No experiment numbers were recomputed.

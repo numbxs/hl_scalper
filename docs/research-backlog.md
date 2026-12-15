@@ -375,6 +375,20 @@ funding the same way (Binance funding from 2020-01). Variants that do not qualif
 post-hoc V from ≥ 30-trade trials) reported with the updated N. DSR is reporting only unless Hamed makes it gate item 9;
 a row is called a **serious result** only if it passes items 1–8 and DSR ≥ 0.95 and Bonferroni.
 
+**H15–H17 result (added after the runs, 2026-12-15):** reports `reports/experiments/2026-12-15_H15_H17_hl_direct_dev.md`
+and `reports/experiments/2026-12-15_H15_H17_hl_direct_repl.md`; code `hl_scalper.research.hl_direct`, runner
+`scripts/run_h15_h17.py`. Nothing new passes the gate; nothing promoted.
+
+| ID | Status | Development 2022–2026 (hl_taker / hl_maker: net R, t, trades) | Item 8 (2019-12-31 → 2021-12-31) | DSR (N, ≥30-trade V) |
+|---|---|---|---|---|
+| H15 | same as H9: passes 1–8 on HL fees, fails DSR | +0.254 t 2.13 (241) / +0.285 t 2.34 (236); funding ≈ +0.001 R/trade; folds + 62 %, 3/3 regimes, DD −5.4 %, stress ≥ +0.19 | +0.486 t 1.26 (27) / +0.614 t 1.53 (26): replicated | 0.0004 / 0.0004 |
+| H16 | rejected (no cross-asset generalisation) | 7 of 9 assets ≤ ≈0; ADA +0.563 t 1.73 (37) / +0.661 t 1.98 (36) fails items 2, 5; XRP −0.46 t −2.8, DOGE −0.30, BNB −0.10/−0.05 (179) | only ADA qualified: 1 trade, −1.11 R → not replicated | best ADA 0.35 / 0.43 |
+| H17 | rejected | ex-BTC pool −0.105 t −1.54 (640) / −0.065 t −0.94 (632); all pool −0.007 t −0.12 (881) / +0.030 t 0.49 (868); cluster t similar; DD −31…−44 % | none qualified | 0.000 |
+
+Multiple testing: index after this batch = 90 (experiment, variant) trials / 272 rows (76 + 12 development + 2 replication
+experiments); Bonferroni one-sided 5 % t = 3.26. Disclosed: the first replication invocation crashed on a file-name bug
+after printing H15's replication numbers and before loading ADA; fixed and re-run, identical H15 numbers.
+
 ## N5 — pre-registration 2026-12-15 (written and committed before any N5 P&L computation)
 
 **Trigger:** Hamed (2026-12-15) reported his real Nobitex account: **fee tier VIP2**, **user level 3**. The N5 idea listed

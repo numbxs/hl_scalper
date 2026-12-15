@@ -303,3 +303,37 @@ primary DSR ≤ 0.34 for every N4 row (V still dominated by degenerate trials; p
 the first holdout/replication invocation found no N4 rows in the index (they are written by the report step) and ran
 nothing; the guard was changed to read the saved development rows, then each stage ran once. The committed code had two
 small follow-up fixes (an unused variable) before any run.
+
+## N5 — pre-registration 2026-12-15 (written and committed before any N5 P&L computation)
+
+**Trigger:** Hamed (2026-12-15) reported his real Nobitex account: **fee tier VIP2**, **user level 3**. The N5 idea listed
+above was "re-run N1 with Hamed's real fee tier / maker rebate if lower". Scope for this run (parent brief): rerun the
+Nobitex tests N1, N3 (H9 on Nobitex), N4 (Nobitex daily trend) with VIP2 costs, and re-check the N2 step-1 trigger.
+
+**VIP2 fees (verified 2026-12-15 from public sources):** BTCIRT maker 0.15 % / taker 0.19 %; BTCUSDT maker 0.09 % /
+taker 0.11 % (https://nobitex.ir/pricing/; `GET https://apiv2.nobitex.ir/v2/options` → `nobitex.tradingFees`). Margin
+trading fees use the same schedule (help "how are fees and pool share…"). Everything else unchanged from N1–N4:
+frozen half-spreads (BTCIRT 2.01 bp, BTCUSDT 2.64 bp) + 2 bp taker slippage, +5 bp stop exits, maker trade-through,
+margin extension 0.05 %/day worst case, pool share 0.5 %/extension day, 2× cap, 0.5 % risk. Stress = all costs × 1.5.
+User level 3 does not change fees (fees depend on 30-day volume, "at all user levels"); it allows leverage above 2×,
+but sizing stays risk-based (0.5 % per 1R) and the cap stays as pre-registered, so leverage is not changed.
+
+**Design (fixed here):**
+- Same code, signals, parameters, windows and folds as the original runs: N1/N3 = `run_nobitex` development window
+  (start + 60 d warm-up → 2025-06-30), N4 = Nobitex development 2020-01-01 → 2025-07-01. Only the fee rates change
+  (base → VIP2); fee models are labelled `nobitex_vip2_taker` / `nobitex_vip2_maker`.
+- Rows: N1 16, N3 8, N4 16 = **40 rows / 20 (experiment, variant) trials**, experiments `N5_N1_vip2`, `N5_N3_vip2`,
+  `N5_N4_vip2`.
+- **Reproduction check first:** the same runner at base-tier fees must reproduce the original index rows
+  (trades, net R, t) within rounding before the VIP2 rows are trusted.
+- **Holdout:** the Nobitex holdout 2025-07 → 2026-12 was spent by N4 (2026-12-14). It is **not** re-run. Therefore every
+  N5 result is **in-sample / exploratory** with respect to 2020-01 → 2025-06 (already seen for these rules), and gate
+  item 8 cannot be met by any N5 row without new forward data. A row could at most become a *candidate for forward
+  paper testing*, never be promoted from this run.
+- N2: re-evaluate the step-1 trigger with saved `data/nobitex/leadlag.json` catch-ups vs the VIP2 taker round trip
+  (2 × taker fee + full frozen spread + 2 × 2 bp slippage). Step 2 only if the trigger is met.
+- **Gate:** unchanged (items 1–8). Positive folds: reported as in each original run — N1/N3 count folds with ≥ 1 trade;
+  N4 counts all folds strictly (a fold without an entry is not positive); the strict fraction is also shown for N1/N3.
+- **Multiple testing:** DSR (H13 helpers) and Bonferroni t with the **updated N** after the N5 index rows are written
+  (expected 76 + 20 = 96); primary V and post-hoc V (≥ 30-trade trials), trial Sharpe variance taken over the same-side
+  fee models (`*_taker` incl. `nobitex_taker` and `nobitex_vip2_taker`, likewise maker). Reporting only.

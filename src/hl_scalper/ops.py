@@ -28,7 +28,18 @@ TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
 def pids(pattern: str) -> list[int]:
     r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
-    return [int(x) for x in r.stdout.split() if int(x) != os.getpid()]
+    out = []
+    for x in r.stdout.split():
+        pid = int(x)
+        if pid == os.getpid():
+            continue
+        try:  # deploy/supervise.sh <name> python -m <module> also matches the pattern; keep python processes only
+            if "python" not in os.path.realpath(f"/proc/{pid}/exe"):
+                continue
+        except OSError:
+            pass
+        out.append(pid)
+    return out
 
 
 def age(path: Path) -> float | None:
@@ -108,7 +119,26 @@ def eval_stale_reason(st: dict, now: datetime | None = None, max_bars: float = 3
         return None
     now = now or datetime.now(timezone.utc)
     lag = (now - datetime.fromisoformat(ev)).total_seconds() / 60
-    return f"no strategy eval for {lag:.0f} min" if lag > max_bars * tf + 2 else None
+    if lag <= max_bars * tf + 2:
+        return None
+    # The research box VM is paused while idle; after a pause of hours the last eval is old although the
+    # trader resumed on its own and is only waiting for the next 15m boundary (the REST re-sync moves
+    # last_bar to the present). The trader records detected pauses in status["liveness"]; if it resumed
+    # recently, judge the eval lag from the resume instead of from the last eval. If pauses cannot be
+    # detected (clocks jump together), allow max_bars signal bars since the process started.
+    lv = st.get("liveness") or {}
+    resumed = lv.get("last_resume_wall")
+    if resumed and (now.timestamp() - float(resumed)) / 60 <= max_bars * tf + 2:
+        return None
+    up = st.get("uptime_s")
+    if up is not None and up / 60 <= max_bars * tf + 2:
+        return None
+    lb = st.get("last_bar")
+    if lb:
+        behind = (datetime.fromisoformat(lb) - datetime.fromisoformat(ev)).total_seconds() / 60
+        if behind <= max_bars * tf + 2:
+            return None
+    return f"no strategy eval for {lag:.0f} min" + (f" (process up {up / 60:.0f} min)" if up is not None else "")
 
 
 def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
@@ -122,7 +152,7 @@ def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
         except ValueError:
             pass
     why = "not running" if not ps else (f"status stale ({sage and round(sage)}s)" if sage is None or sage > 180 else None)
-    if why is None:
+    if why is None and st.get("pid") in ps:  # ignore a status left behind by a previous instance
         why = eval_stale_reason(st)
     act = ""
     if why and restart:

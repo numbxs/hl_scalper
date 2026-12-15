@@ -154,6 +154,12 @@ class RecorderTailFeed:
         self.start_at_end = start_at_end
         self.tails: dict[tuple[str, str], GzipMemberTail] = {}
         self.last_event_wall = time.time()
+        self._read_prev_day = False
+
+    def reset_after_pause(self):
+        """After a VM pause that crossed 00:00 UTC, also read the previous day's files once, so prints written
+        before midnight (e.g. TP/SL touches) are not skipped. Offsets are kept, so nothing is replayed twice."""
+        self._read_prev_day = True
 
     def _tail(self, day: str, ch: str) -> GzipMemberTail:
         key = (day, ch)
@@ -169,16 +175,17 @@ class RecorderTailFeed:
         while True:
             now = datetime.now(timezone.utc)
             days = [now.strftime("%Y-%m-%d")]
-            if now.hour == 0 and now.minute < 5:
+            if (now.hour == 0 and now.minute < 5) or self._read_prev_day:
                 days.insert(0, (now - timedelta(days=1)).strftime("%Y-%m-%d"))
+            self._read_prev_day = False
             batch = []
             for day in days:
                 for ch in ("trades", "bbo"):
                     t = self.tails.get((day, ch))
                     if t is None:
                         t = GzipMemberTail(self.root / day / f"{ch}.jsonl.gz")
-                        if first and self.start_at_end:
-                            t.read_new()
+                        if self.start_at_end and (first or day != days[-1]):
+                            t.read_new()  # never replay a previous day's history we were not tailing
                         self.tails[(day, ch)] = t
                     for line in t.read_new():
                         try:

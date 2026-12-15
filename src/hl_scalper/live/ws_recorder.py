@@ -30,6 +30,8 @@ from pathlib import Path
 
 import websockets
 
+from .liveness import Heartbeat, PauseDetector, enable_faulthandler, start_watchdog
+
 URL = "wss://api.hyperliquid.xyz/ws"
 DEFAULT_SUBS = ("l2Book", "trades", "bbo", "activeAssetCtx")
 log = logging.getLogger("hl_ws_recorder")
@@ -86,6 +88,11 @@ class Recorder:
         self.started = time.time()
         self._stop = asyncio.Event()
         self._session_msgs = 0
+        self.pause = PauseDetector()
+        self.hb = Heartbeat()
+        self.pauses = 0
+        self.last_pause_s = 0.0
+        self._ws = None
 
     # ---- status -------------------------------------------------------------
     def write_status(self):
@@ -98,6 +105,7 @@ class Recorder:
             "last_error": self.last_error,
             "last_msg_age_s": {k: round(now - v, 1) for k, v in self.last_msg.items()},
             "messages": dict(self.counts), "bytes_written_uncompressed": self.sink.bytes_written,
+            "vm_pauses_detected": self.pauses, "last_vm_pause_s": round(self.last_pause_s),
         }
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = self.root / "status.json.tmp"
@@ -108,12 +116,26 @@ class Recorder:
     async def _flusher(self):
         while not self._stop.is_set():
             await asyncio.sleep(self.flush_s)
+            self.hb.beat()
+            paused = self.pause.check()
+            if paused:
+                self.pauses += 1
+                self.last_pause_s = paused
+                log.warning("VM pause/clock jump detected: wall clock advanced %.0fs more than monotonic; "
+                            "dropping websocket to reconnect", paused)
+                ws = self._ws
+                if ws is not None:
+                    try:  # the old TCP connection is dead after a pause; do not wait for the staleness timer
+                        ws.transport.abort() if getattr(ws, "transport", None) else None
+                    except Exception:  # noqa: BLE001
+                        pass
             self.sink.flush()
             self.write_status()
 
     async def _session(self):
-        async with websockets.connect(self.url, open_timeout=20, ping_interval=None,
+        async with websockets.connect(self.url, open_timeout=20, ping_interval=20, ping_timeout=20,
                                       max_size=2**22, close_timeout=5) as ws:
+            self._ws = ws
             for s in self.subs:
                 await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": s, "coin": self.coin}}))
             self.state, self.connected_since = "connected", time.time()
@@ -146,6 +168,7 @@ class Recorder:
                         self.counts[ch] += 1
                         continue  # pongs do NOT count as data: the server may keep ponging while the feed stalls
                     last_rx = now
+                    self.hb.mark_progress()
                     self._session_msgs += 1
                     if ch == "error":
                         log.warning("server error: %s", raw[:300])
@@ -153,9 +176,13 @@ class Recorder:
                     self.last_msg[ch] = now
                     self.sink.add(ch, f'{{"rx":{now:.3f},"m":{raw}}}', now)
             finally:
+                self._ws = None
                 ping_task.cancel()
 
     async def run(self):
+        enable_faulthandler()
+        # loop must beat (flusher every flush_s); market data progress: exit if none for 10 min while running
+        start_watchdog(self.hb, stall_s=120.0, progress_s=600.0, name="recorder")
         flusher = asyncio.create_task(self._flusher())
         backoff = 0.0
         while not self._stop.is_set():
@@ -200,7 +227,10 @@ def main(argv=None):
     loop = asyncio.new_event_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, rec.stop)
-    loop.run_until_complete(rec.run())
+    try:
+        loop.run_until_complete(rec.run())
+    except SystemExit:
+        raise
 
 
 if __name__ == "__main__":

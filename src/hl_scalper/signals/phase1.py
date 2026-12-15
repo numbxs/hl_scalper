@@ -98,11 +98,14 @@ def maker_pullback(df: pd.DataFrame, p: BookParams = BookParams()) -> pd.DataFra
 
 
 # ------------------------------------------------------------------ c: ATR stops / ADX regime
-def book_atr_adx(df: pd.DataFrame, p: BookParams = BookParams(), atr_k: float | None = 2.0, adx_min: float | None = 20.0):
+def book_atr_adx(df: pd.DataFrame, p: BookParams = BookParams(), atr_k: float | None = 2.0, adx_min: float | None = 20.0,
+                 sl_lo: float = 0.0025, sl_hi: float = 0.010):
+    """Book signals with the stop replaced by ``atr_k`` x ATR14(entry TF), clamped to [sl_lo, sl_hi] (widened below
+    ``sl_lo``, skipped above ``sl_hi``), and/or an HTF ADX >= ``adx_min`` filter."""
     sig = book_signals(df, p)
     if atr_k is not None:
         atr = tf_atr(df, p.tf_min).to_numpy()
-        sl, ok = _clamp_sl(atr_k * atr)
+        sl, ok = _clamp_sl(atr_k * atr, sl_lo, sl_hi)
         fired = sig["signal"].to_numpy() != 0
         sig.loc[fired, "sl_pct"] = sl[fired]
         sig = _filtered(sig, ok)

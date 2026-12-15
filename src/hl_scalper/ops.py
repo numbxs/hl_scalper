@@ -28,7 +28,18 @@ TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
 def pids(pattern: str) -> list[int]:
     r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
-    return [int(x) for x in r.stdout.split() if int(x) != os.getpid()]
+    out = []
+    for x in r.stdout.split():
+        pid = int(x)
+        if pid == os.getpid():
+            continue
+        try:  # deploy/supervise.sh <name> python -m <module> also matches the pattern; keep python processes only
+            if "python" not in os.path.realpath(f"/proc/{pid}/exe"):
+                continue
+        except OSError:
+            pass
+        out.append(pid)
+    return out
 
 
 def age(path: Path) -> float | None:
@@ -108,7 +119,26 @@ def eval_stale_reason(st: dict, now: datetime | None = None, max_bars: float = 3
         return None
     now = now or datetime.now(timezone.utc)
     lag = (now - datetime.fromisoformat(ev)).total_seconds() / 60
-    return f"no strategy eval for {lag:.0f} min" if lag > max_bars * tf + 2 else None
+    if lag <= max_bars * tf + 2:
+        return None
+    # The research box VM is paused while idle; after a pause of hours the last eval is old although the
+    # trader resumed on its own and is only waiting for the next 15m boundary (the REST re-sync moves
+    # last_bar to the present). The trader records detected pauses in status["liveness"]; if it resumed
+    # recently, judge the eval lag from the resume instead of from the last eval. If pauses cannot be
+    # detected (clocks jump together), allow max_bars signal bars since the process started.
+    lv = st.get("liveness") or {}
+    resumed = lv.get("last_resume_wall")
+    if resumed and (now.timestamp() - float(resumed)) / 60 <= max_bars * tf + 2:
+        return None
+    up = st.get("uptime_s")
+    if up is not None and up / 60 <= max_bars * tf + 2:
+        return None
+    lb = st.get("last_bar")
+    if lb:
+        behind = (datetime.fromisoformat(lb) - datetime.fromisoformat(ev)).total_seconds() / 60
+        if behind <= max_bars * tf + 2:
+            return None
+    return f"no strategy eval for {lag:.0f} min" + (f" (process up {up / 60:.0f} min)" if up is not None else "")
 
 
 def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
@@ -122,7 +152,7 @@ def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
         except ValueError:
             pass
     why = "not running" if not ps else (f"status stale ({sage and round(sage)}s)" if sage is None or sage > 180 else None)
-    if why is None:
+    if why is None and st.get("pid") in ps:  # ignore a status left behind by a previous instance
         why = eval_stale_reason(st)
     act = ""
     if why and restart:
@@ -131,6 +161,40 @@ def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
     line = (f"paper     {'OK ' if not why else 'BAD'} pid={ps or '-'} last_bar={str(st.get('last_bar'))[11:16]}Z "
             f"src={st.get('bar_source', '?')[:28]} tick_age={st.get('tick_age_s')}s" + (f" [{why}]" if why else "") + act)
     return why is None or bool(act), line, st
+
+
+def check_h9(data: Path, restart: bool) -> tuple[bool, str]:
+    """H9 forward paper trader (separate instance, data/h9_status.json). Same policy as the paper trader:
+    restart if gone or its status file is older than 3 min; a stale strategy loop is judged on the 1h signal
+    bars (3 bars), with the same VM-pause allowance (ops.eval_stale_reason)."""
+    ps = pids("hl_scalper.live.h9_paper")
+    sp = data / "h9_status.json"
+    sage = age(sp)
+    st = {}
+    if sp.exists():
+        try:
+            st = json.loads(sp.read_text())
+        except ValueError:
+            pass
+    why = "not running" if not ps else (f"status stale ({sage and round(sage)}s)" if sage is None or sage > 180 else None)
+    if why is None and st.get("pid") in ps:
+        why = eval_stale_reason(st)
+    act = ""
+    if why and restart:
+        if pids_supervisor("deploy/supervise.sh h9_paper"):
+            _kill(ps)  # the supervisor restarts the child
+            act = " -> killed for supervisor restart"
+        else:
+            _kill(ps)
+            act = " -> restarted: " + _run("run_h9_paper.sh")
+    line = (f"h9 paper  {'OK ' if not why else 'BAD'} pid={ps or '-'} last_bar={str(st.get('last_bar'))[11:16]}Z "
+            f"maker={(st.get('maker') or {}).get('state', '?')}" + (f" [{why}]" if why else "") + act)
+    return why is None or bool(act), line
+
+
+def pids_supervisor(pattern: str) -> list[int]:
+    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split() if int(x) != os.getpid()]
 
 
 def check_dashboard(port: int, restart: bool) -> tuple[bool, str]:
@@ -183,9 +247,10 @@ def main(argv=None) -> int:
     ok1, l1 = check_recorder(data, restart)
     ok2, l2, st = check_paper(data, restart)
     ok3, l3 = check_dashboard(a.port, restart)
-    for line in (l1, l2, l3, paper_stats(data, st)):
+    ok4, l4 = check_h9(data, restart) if (data / "h9_status.json").exists() else (True, "h9 paper  not configured")
+    for line in (l1, l2, l3, l4, paper_stats(data, st)):
         print(line)
-    ok = ok1 and ok2 and ok3
+    ok = ok1 and ok2 and ok3 and ok4
     print("overall   " + ("OK" if ok else "ATTENTION"))
     return 0 if ok else 1
 

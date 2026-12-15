@@ -37,10 +37,12 @@ from ..risk.manager import RiskManager
 from ..signals.book import BookParams, latest_decision
 from .execution import Executor, LiveTradingDisabled, MatriixExecutor, PaperExecutor, Position
 from .feeds import BarBuilder, HLWebSocketFeed, RecorderTailFeed, bootstrap_bars, hl_candles
+from .liveness import Heartbeat, PauseDetector, enable_faulthandler, start_watchdog
 
 log = logging.getLogger("hl_scalper.paper")
 SYSTEM = "book_v1"
 KEEP_BARS = 6000
+REST_DEADLINE_S = 45.0
 
 
 def iso(ts: float | pd.Timestamp) -> str:
@@ -240,6 +242,7 @@ async def run(args):
     log.info("bootstrapped %d bars from %s", len(bars), src)
     feed = RecorderTailFeed(rec_root) if args.ticks == "recorder" else HLWebSocketFeed() if args.ticks == "ws" else None
     stop = asyncio.Event()
+    enable_faulthandler()
     loop = asyncio.get_running_loop()
     for s in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(s, stop.set)
@@ -272,47 +275,92 @@ async def run(args):
                 pass
 
     state = {"done_min": int(time.time() // 60) - 1, "rest_fail": 0}
+    pause = PauseDetector()
+    hb = Heartbeat()
+    stats = {"pauses": 0, "last_pause_s": 0.0, "rest_timeouts": 0, "last_resume_wall": None}
+    inflight: dict = {"fut": None}
+
+    async def fetch_candles(n: int) -> pd.DataFrame:
+        """hl_candles in a worker thread with a hard deadline.
+
+        After a VM pause the pooled HTTPS connection can be dead; requests' timeout does not cover every
+        phase, so never await the thread for longer than REST_DEADLINE_S. A still-running previous call is
+        reused instead of stacking new threads."""
+        fut = inflight["fut"]
+        if fut is None or fut.done():
+            fut = asyncio.ensure_future(asyncio.to_thread(hl_candles, "BTC", n))
+            inflight["fut"] = fut
+        try:
+            return await asyncio.wait_for(asyncio.shield(fut), timeout=REST_DEADLINE_S)
+        except asyncio.TimeoutError:
+            stats["rest_timeouts"] += 1
+            raise TimeoutError(f"candleSnapshot did not return within {REST_DEADLINE_S:.0f}s") from None
 
     async def bar_step():
         done_min, rest_fail = state["done_min"], state["rest_fail"]
-        if True:
-            now = time.time()
-            cur = int(now // 60)
-            if cur - 1 > done_min and now % 60 >= 4 and now >= state.get("retry_at", 0):
-                new = pd.DataFrame()
-                got = False
-                try:
-                    gap = int((now - tr.bars.index[-1].value / 1e9) // 60) if len(tr.bars) else 5000
-                    full = now - state.get("last_full", 0) > 3600  # hourly: re-sync the whole window from HL
-                    df = await asyncio.to_thread(hl_candles, "BTC", 5000 if full else min(5000, max(30, gap + 10)))
-                    if full:
-                        tr.merge_history(df)
-                        state["last_full"] = now
-                    new = df[df.index > (tr.bars.index[-1] if len(tr.bars) else df.index[0] - pd.Timedelta(minutes=1))]
-                    tr.bar_source = "hyperliquid candleSnapshot"
-                    rest_fail = 0
+        now = time.time()
+        hb.beat()
+        paused = pause.check()
+        if paused:
+            stats["pauses"] += 1
+            stats["last_pause_s"] = paused
+            hb.mark_resume()
+            stats["last_resume_wall"] = now
+            log.warning("VM pause/clock jump detected: wall clock advanced %.0fs more than monotonic; "
+                        "re-syncing bars", paused)
+            j.event("vm_pause", {"paused_s": round(paused), "note": "box was frozen; resumed and re-syncing"})
+            state["last_full"] = 0  # force a full candle re-sync
+            state.pop("retry_at", None)
+            if inflight["fut"] is not None and not inflight["fut"].done():
+                inflight["fut"] = None  # abandon a request that was in flight across the pause
+            if isinstance(feed, RecorderTailFeed):
+                feed.reset_after_pause()
+        cur = int(now // 60)
+        if cur - 1 > done_min and now % 60 >= 4 and now >= state.get("retry_at", 0):
+            new = pd.DataFrame()
+            got = False
+            try:
+                gap = int((now - tr.bars.index[-1].value / 1e9) // 60) if len(tr.bars) else 5000
+                full = now - state.get("last_full", 0) > 3600  # hourly: re-sync the whole window from HL
+                df = await fetch_candles(5000 if full else min(5000, max(30, gap + 10)))
+                if full:
+                    tr.merge_history(df)
+                    state["last_full"] = now
+                new = df[df.index > (tr.bars.index[-1] if len(tr.bars) else df.index[0] - pd.Timedelta(minutes=1))]
+                tr.bar_source = "hyperliquid candleSnapshot"
+                rest_fail = 0
+                got = True
+            except Exception as e:  # noqa: BLE001
+                rest_fail += 1
+                tb = tr.pending_tick_bars + tr.tick_bars.on_clock(now)
+                tr.pending_tick_bars = []
+                if tb:
+                    new = pd.DataFrame(tb).set_index("time")
+                    tr.bar_source = "built from HL trade prints"
                     got = True
-                except Exception as e:  # noqa: BLE001
-                    rest_fail += 1
-                    tb = tr.pending_tick_bars + tr.tick_bars.on_clock(now)
-                    tr.pending_tick_bars = []
-                    if tb:
-                        new = pd.DataFrame(tb).set_index("time")
-                        tr.bar_source = "built from HL trade prints"
-                        got = True
-                    if rest_fail in (1, 10) or rest_fail % 60 == 0:
-                        j.event("bars_rest_error", f"{type(e).__name__}: {str(e)[:150]} (x{rest_fail})")
-                if len(new):
-                    new = new[new.index < pd.Timestamp(cur * 60, unit="s", tz="UTC")]  # closed bars only
-                    tr.on_bars(new, now)
-                if got or now % 60 >= 50:   # REST refused and no prints: retry every 10 s within the minute
-                    done_min = cur - 1
-                else:
-                    state["retry_at"] = now + 10
-            state["done_min"], state["rest_fail"] = done_min, rest_fail
-            tmp = status_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(tr.status(now), default=str, indent=1))
-            tmp.replace(status_path)
+                if rest_fail in (1, 10) or rest_fail % 60 == 0:
+                    j.event("bars_rest_error", f"{type(e).__name__}: {str(e)[:150]} (x{rest_fail})")
+            if len(new):
+                new = new[new.index < pd.Timestamp(cur * 60, unit="s", tz="UTC")]  # closed bars only
+                tr.on_bars(new, now)
+            if got or now % 60 >= 50:   # REST refused and no prints: retry every 10 s within the minute
+                done_min = cur - 1
+            else:
+                state["retry_at"] = now + 10
+        state["done_min"], state["rest_fail"] = done_min, rest_fail
+        # progress = newest closed bar is recent (bars are the strategy's input)
+        if len(tr.bars) and now - (tr.bars.index[-1].value / 1e9 + 60) < 300:
+            hb.mark_progress()
+        st = tr.status(now)
+        st["liveness"] = {"loop_beat": iso(now), "vm_pauses_detected": stats["pauses"],
+                          "last_vm_pause_s": round(stats["last_pause_s"]), "rest_timeouts": stats["rest_timeouts"],
+                          "last_resume_wall": stats["last_resume_wall"]}
+        tmp = status_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, default=str, indent=1))
+        tmp.replace(status_path)
+        if now - stats.get("last_hb_log", 0) >= 900:
+            stats["last_hb_log"] = now
+            log.info("heartbeat last_bar=%s source=%s vm_pauses=%d", st["last_bar"], tr.bar_source, stats["pauses"])
 
     async def ticks_forever():
         while not stop.is_set():
@@ -324,6 +372,8 @@ async def run(args):
                 j.event("error", f"tick feed: {type(e).__name__}: {str(e)[:300]}")
                 await asyncio.sleep(5)
 
+    # In-process watchdog: loop heartbeat stale > 2 min, or no fresh bars for 15 min while running -> dump + exit 75.
+    start_watchdog(hb, stall_s=120.0, progress_s=600.0, name="paper")
     tasks = [asyncio.create_task(bars_loop()), asyncio.create_task(ticks_forever())]
     await stop.wait()
     for t in tasks:

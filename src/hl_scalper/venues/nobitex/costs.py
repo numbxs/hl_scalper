@@ -26,6 +26,10 @@ FEE_TIERS = {  # 30-day volume floor in rials -> (IRT maker, IRT taker, USDT mak
 }
 
 
+TIER_NAMES = ("base", "VIP1", "VIP2", "VIP3", "VIP4", "VIP5", "VIP6")
+TIER_FLOORS_RIALS = dict(zip(TIER_NAMES, sorted(FEE_TIERS)))
+
+
 @dataclass(frozen=True)
 class NobitexCosts:
     market: str                    # "BTCIRT" | "BTCUSDT"
@@ -50,6 +54,13 @@ def fee_rates(market: str, volume_30d_rials: float = 0.0) -> tuple[float, float]
     if market.upper().endswith("USDT"):
         return m_usdt / 100, t_usdt / 100
     return m_irt / 100, t_irt / 100
+
+
+def tier_costs(market: str, half_spread_bp: float, tier: str = "base", slippage_bp: float = 2.0,
+               stop_slippage_bp: float = 5.0) -> NobitexCosts:
+    """Costs for a named fee tier ("base" ... "VIP6"); everything except the maker/taker fee is as ``default_costs``."""
+    mk, tk = fee_rates(market, TIER_FLOORS_RIALS[tier])
+    return NobitexCosts(market, mk, tk, half_spread_bp / 1e4, slippage_bp / 1e4, stop_slippage_bp / 1e4)
 
 
 def default_costs(market: str, half_spread_bp: float, slippage_bp: float = 2.0, stop_slippage_bp: float = 5.0) -> NobitexCosts:

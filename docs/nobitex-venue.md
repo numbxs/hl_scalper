@@ -81,3 +81,23 @@ USDTIRT 298,738 toman.
 
 For a ~$100 account (≈ 30M toman), every order fits inside the best level or two. The realistic taker cost is then
 about **half the spread (≈ 2–3 bp) + fees**. Slippage is not the problem; fees are (0.25 % per side on IRT).
+
+## 4. Hamed's account: VIP2 fee tier and user level 3 (checked 2026-12-15)
+
+Hamed reported on 2026-12-15 that his account is on fee tier **VIP2** and **user level 3**. Public sources re-read on
+2026-12-15 (no login, no keys, no private endpoints):
+
+| Item | Value | Source |
+|---|---|---|
+| VIP2 (30-day volume 300M–1B toman), IRT markets | maker **0.15 %**, taker **0.19 %** (base 0.25 / 0.25 %) | [S4] https://nobitex.ir/pricing/ ; [S2] https://apiv2.nobitex.ir/v2/options (`tradingFees`, VIP2 = index 2: makerFees 0.15, takerFees 0.19) |
+| VIP2, USDT markets | maker **0.09 %**, taker **0.11 %** (base 0.10 / 0.13 %) | S4, S2 (makerFeesTether 0.09, takerFeesTether 0.11) |
+| Margin trading fee | same schedule as spot, by 30-day volume | [S5] |
+| Fee tier vs user level | "trading fees at all user levels are computed from the 30-day volume"; tier recomputed daily 03:00–04:00 | S4 |
+| User level 3 | highest level; adds unlimited trading in crypto and rial markets, unlimited crypto deposit, rial deposit up to the bank limit, toman / crypto withdrawal up to 1B toman per 24 h | [S12] https://nobitex.ir/help/discover/registration_kyc/how-to-complete-level-3-verification-in-nobitex/ |
+| Leverage by level | level-1 users up to 2×, higher levels up to 20× (public maxLeverage 5 for BTCIRT/BTCUSDT) | [S7] |
+
+Effect on research: VIP2 cuts the round-trip fee by 0.12–0.20 percentage points on BTCIRT and 0.02–0.04 on BTCUSDT.
+Level 3 does not change fees; it allows more than 2× leverage, but the Nobitex backtests size by risk (0.5 % per 1R) with
+the pre-registered 2× cap, so leverage was not changed. Note: S12 lists "trading volume of at least 1B in the last 30 days"
+among the level-3 requirements, while VIP2 is the 300M–1B band; the account's tier is taken as Hamed stated it (VIP2).
+N5 reruns at VIP2: `reports/experiments/2026-12-15_N5_nobitex_vip2.md` — no row becomes viable.

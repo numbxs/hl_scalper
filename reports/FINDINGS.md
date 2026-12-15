@@ -1,3 +1,22 @@
+# N5: Nobitex reruns at Hamed's VIP2 fee tier (2026-12-15)
+
+Hamed's account: fee tier VIP2 (BTCIRT maker 0.15 % / taker 0.19 %; BTCUSDT maker 0.09 % / taker 0.11 %; nobitex.ir/pricing and
+apiv2 /v2/options, checked 2026-12-15), user level 3 (no fee effect; allows > 2× leverage, not used). Pre-registered before the
+runs (commit 994dcd7). Report: `reports/experiments/2026-12-15_N5_nobitex_vip2.md`. Development period only; the Nobitex holdout is spent.
+
+| test | rows | VIP2 net R | best t | gate |
+|---|---|---|---|---|
+| N1 swing trend 1h/4h | 16 | −0.011…−0.262 | −0.16 | fail |
+| N3 H9 weekdays on Nobitex | 8 | −0.275…−0.420 | −2.61 | fail |
+| N4 daily Donchian | 16 | +2.58…+10.40 (13–30 trades) | 2.37 | fail: trades, folds |
+| N2 lead-lag | — | catch-up 0.10–0.13 % < VIP2 taker RT 0.31–0.46 % | — | trigger not met |
+
+**Verdict:** nothing becomes viable at VIP2. Index N = 96, Bonferroni t 3.28; primary DSR ≤ 0.004.
+
+### خلاصه فارسی
+با کارمزد VIP2 (بیت‌کوین/تومان ۰٫۱۵٪ میکر و ۰٫۱۹٪ تیکر؛ بیت‌کوین/تتر ۰٫۰۹٪ و ۰٫۱۱٪) تست‌های N1 و N3 هنوز منفی‌اند.
+N4 روزانه مثبت است ولی فقط ۱۳ تا ۳۰ معامله دارد و در بیشتر foldها مثبت نیست. N2 هم شرط لازم را ندارد. هیچ گزینه‌ای از گیت عبور نکرد.
+
 # N4: daily-bar Donchian trend — Nobitex spot and BTC perp (2026-12-14)
 
 **Question:** on daily bars, where a 2×ATR stop is ~7 % wide, fees are a small fraction of R; does a standard trend rule then

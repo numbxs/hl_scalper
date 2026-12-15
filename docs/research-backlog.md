@@ -118,7 +118,7 @@ same sign and t ≥ 1.
 | N4 | Daily-bar Donchian trend on BTCIRT / BTCUSDT spot (20/10, 55/20, ± SMA200; 2×ATR20 stop) | **rejected (2026-12-14)**: no row passes; item 2 structural | 4 variants × 2 markets × taker/maker = 16 rows; dev 2020-01 → 2025-06: all positive, +2.6…+10.4 R, 13–30 trades, t 1.34–2.36, strict folds + 8–24 %, DD −0.7…−3.5 %, stress ≥ +2.5 R. Holdout (run once, all rows qualified): BTCIRT +3.1…+4.4 R (t 1.37–1.61, 4–6 trades) keeps sign; BTCUSDT −0.50…+0.00 R fails. DSR (N = 76) ≤ 0.34 | not promoted; BTCIRT long-only rides the rial drift, few trades |
 Holdout 2025-07-01 → 2026-12-09 was **untouched until N4** (no N1–N3 row qualified); N4 used it once on 2026-12-14 for its 16 qualifying rows, so it is now spent for Nobitex daily-trend ideas.
 
-Next Nobitex ideas (not yet pre-registered): ~~N4 daily-bar trend on BTCIRT spot~~ (tested 2026-12-14, rejected); N5 re-run N1 with Hamed's real fee tier / maker rebate if lower (needs account info).
+Next Nobitex ideas (not yet pre-registered): ~~N4 daily-bar trend on BTCIRT spot~~ (tested 2026-12-14, rejected); ~~N5 re-run N1 with Hamed's real fee tier / maker rebate if lower~~ (tested 2026-12-15 at VIP2, rejected; see N5 section).
 
 Multiple testing: N1 + N3 = 24 rows; with ~24 tries, one t ≈ 2 is expected by chance, so a single pass
 without holdout replication is not a result.
@@ -337,3 +337,25 @@ but sizing stays risk-based (0.5 % per 1R) and the cap stays as pre-registered, 
 - **Multiple testing:** DSR (H13 helpers) and Bonferroni t with the **updated N** after the N5 index rows are written
   (expected 76 + 20 = 96); primary V and post-hoc V (≥ 30-trade trials), trial Sharpe variance taken over the same-side
   fee models (`*_taker` incl. `nobitex_taker` and `nobitex_vip2_taker`, likewise maker). Reporting only.
+
+**N5 result (added after the runs, 2026-12-15):** report `reports/experiments/2026-12-15_N5_nobitex_vip2.md`. Reproduction check:
+the base-tier rerun matched all 40 original N1/N3/N4 development rows. **No row passes the gate; nothing promoted; N5 rejected.**
+Development period only; the Nobitex holdout is spent, so all N5 numbers are in-sample / exploratory.
+- N1 (16 rows): still negative everywhere. Best `N1_trail_spot` BTCIRT maker −0.011 R (t −0.16; base −0.113), taker −0.026 R
+  (t −0.39); all others −0.07…−0.26 R; fails expectancy, t, regimes, folds, DD, stress.
+- N3 / H9 on Nobitex (8 rows): −0.275…−0.420 R (base −0.32…−0.63); still fails on costs at 0.25–1 % stops.
+- N4 daily trend (16 rows): +2.58…+10.40 R, 13–30 trades, t 1.34–2.37, strict folds + 8–24 %; fails item 2 (structural),
+  item 5 (folds), most rows t < 2, and item 8 (holdout spent; BTCUSDT holdout had failed at base tier).
+- N2: step-1 trigger still not met (catch-up 5 min after ≥ 0.3 % moves 0.125 % BTCIRT / 0.101 % BTCUSDT vs VIP2 taker
+  round trip 0.460 % / 0.313 %); no strategy test.
+- Multiple testing: index after N5 = 96 (experiment, variant) trials / 284 rows; Bonferroni t 3.28. Primary DSR ≤ 0.004 for
+  every N5 row; post-hoc V (≥ 30-trade trials) best 0.987 (N4 BTCIRT `n4_d20_10` taker), but that row fails items 2, 5 and 8
+  and t 2.37 < 3.28. Largest positive t among N5 rows: 2.37.
+- Fees are not the binding constraint for N4 (cost 0.03–0.07 R per trade at VIP2); trade count and fold consistency are.
+
+N2 re-check at VIP2 costs (saved lead-lag measurement of 2026-12-10):
+
+| market | catch-up 5 min after ≥0.3 % move | ≥0.5 % move | VIP2 taker RT (fees + spread + slippage) | VIP2 maker RT (fees only) | trigger |
+|---|---|---|---|---|---|
+| BTCIRT | 0.125 % | 0.197 % | 0.460 % | 0.300 % | not met |
+| BTCUSDT | 0.101 % | 0.136 % | 0.313 % | 0.180 % | not met |

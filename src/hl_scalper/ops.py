@@ -163,6 +163,40 @@ def check_paper(data: Path, restart: bool) -> tuple[bool, str, dict]:
     return why is None or bool(act), line, st
 
 
+def check_h9(data: Path, restart: bool) -> tuple[bool, str]:
+    """H9 forward paper trader (separate instance, data/h9_status.json). Same policy as the paper trader:
+    restart if gone or its status file is older than 3 min; a stale strategy loop is judged on the 1h signal
+    bars (3 bars), with the same VM-pause allowance (ops.eval_stale_reason)."""
+    ps = pids("hl_scalper.live.h9_paper")
+    sp = data / "h9_status.json"
+    sage = age(sp)
+    st = {}
+    if sp.exists():
+        try:
+            st = json.loads(sp.read_text())
+        except ValueError:
+            pass
+    why = "not running" if not ps else (f"status stale ({sage and round(sage)}s)" if sage is None or sage > 180 else None)
+    if why is None and st.get("pid") in ps:
+        why = eval_stale_reason(st)
+    act = ""
+    if why and restart:
+        if pids_supervisor("deploy/supervise.sh h9_paper"):
+            _kill(ps)  # the supervisor restarts the child
+            act = " -> killed for supervisor restart"
+        else:
+            _kill(ps)
+            act = " -> restarted: " + _run("run_h9_paper.sh")
+    line = (f"h9 paper  {'OK ' if not why else 'BAD'} pid={ps or '-'} last_bar={str(st.get('last_bar'))[11:16]}Z "
+            f"maker={(st.get('maker') or {}).get('state', '?')}" + (f" [{why}]" if why else "") + act)
+    return why is None or bool(act), line
+
+
+def pids_supervisor(pattern: str) -> list[int]:
+    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split() if int(x) != os.getpid()]
+
+
 def check_dashboard(port: int, restart: bool) -> tuple[bool, str]:
     ok = False
     try:
@@ -213,9 +247,10 @@ def main(argv=None) -> int:
     ok1, l1 = check_recorder(data, restart)
     ok2, l2, st = check_paper(data, restart)
     ok3, l3 = check_dashboard(a.port, restart)
-    for line in (l1, l2, l3, paper_stats(data, st)):
+    ok4, l4 = check_h9(data, restart) if (data / "h9_status.json").exists() else (True, "h9 paper  not configured")
+    for line in (l1, l2, l3, l4, paper_stats(data, st)):
         print(line)
-    ok = ok1 and ok2 and ok3
+    ok = ok1 and ok2 and ok3 and ok4
     print("overall   " + ("OK" if ok else "ATTENTION"))
     return 0 if ok else 1
 

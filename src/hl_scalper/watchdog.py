@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .live.liveness import PauseDetector
-from .ops import check_dashboard, check_paper, check_recorder
+from .ops import check_dashboard, check_h9, check_paper, check_recorder
 
 ROOT = Path(__file__).resolve().parents[2]
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -32,16 +32,20 @@ def check_once(data: Path, port: int, observe_only: bool = False) -> list[str]:
     _, l1 = check_recorder(data, restart=not observe_only)
     _, l2, _ = check_paper(data, restart=not observe_only)
     _, l3 = check_dashboard(port, restart=not observe_only)
+    lines = [l1, l2, l3]
+    if (data / "h9_status.json").exists():  # H9 forward paper trader, once it has been started
+        lines.append(check_h9(data, restart=not observe_only)[1])
     tag = " (observe-only after VM pause)" if observe_only else ""
     stamp = f"{datetime.now(TEHRAN):%Y-%m-%d %H:%M:%S} Tehran"
-    return [f"{stamp} watchdog{tag}: {line}" for line in (l1, l2, l3)]
+    return [f"{stamp} watchdog{tag}: {line}" for line in lines]
 
 
 def ensure_supervised(data: Path) -> None:
     """Start supervisor loops that are not running (e.g. services started by the old scripts)."""
     import subprocess
     for pattern, script in (("deploy/supervise.sh paper", "run_paper.sh"),
-                            ("deploy/supervise.sh recorder", "run_recorder.sh")):
+                            ("deploy/supervise.sh recorder", "run_recorder.sh")) + (
+                           (("deploy/supervise.sh h9_paper", "run_h9_paper.sh"),) if (data / "h9_status.json").exists() else ()):
         r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
         if not r.stdout.strip():
             subprocess.run([str(ROOT / "deploy" / script)], cwd=ROOT, capture_output=True)

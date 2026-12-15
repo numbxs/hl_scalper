@@ -156,6 +156,7 @@ def index(request: Request):
 table{{border-collapse:collapse;font-size:12px}} td,th{{border-bottom:1px solid #eee;padding:3px 6px;text-align:right}}
 .bar{{background:#eee;width:220px;height:12px;border-radius:6px}} .fill{{height:12px;border-radius:6px;background:{'#c92a2a' if used >= 75 else '#e67700' if used >= 40 else '#2b8a3e'}}}
 .halt{{color:#c92a2a;font-weight:700}}</style></head><body>
+<p><a href="/h9">H9 forward paper test (1h/4h weekdays, HL fees) →</a></p>
 <h2>BTC book system — {html.escape(st.get('mode', MODE)).upper()} ({html.escape(st.get('executor', '?'))}) <small style="color:#888">updated {st.get('updated', '–')[:19]}Z</small></h2>
 <div class="grid">
 <div class="card"><div class="k">Equity</div><div class="v">${risk.get('equity', eq0):.2f}</div><div class="k">DD {fmt(risk.get('drawdown_pct'), 1)}%</div></div>
@@ -176,6 +177,123 @@ table{{border-collapse:collapse;font-size:12px}} td,th{{border-bottom:1px solid 
 <h3>Risk rejections</h3><p><small>{html.escape(json.dumps(st.get('rejections', {})))}</small></p>
 <h3>Recent events</h3><table>{events}</table>
 <p style="color:#888;font-size:11px">Rules: 0.5% risk/trade · TP 3R / SL 1R on every position · 20x isolated, notional ≤ 5× equity · SL 0.25–1% · liq ≥ 3× SL · one position · daily stop −8R · weekly −10% · DD halt −20%. No manual overrides.</p>
+</body></html>"""
+    return HTMLResponse(page)
+
+
+# ------------------------------------------------------------------ H9 forward paper test (separate instance)
+def _ro(path: Path):
+    if not path.exists():
+        return None
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def load_h9() -> dict:
+    st = {}
+    sp = DATA / "h9_status.json"
+    if sp.exists():
+        try:
+            st = json.loads(sp.read_text())
+        except ValueError:
+            st = {}
+    out = {"status": st}
+    for key, name in (("maker", "journal_h9.sqlite"), ("taker", "journal_h9_taker_shadow.sqlite")):
+        con = _ro(DATA / name)
+        trades, events, pauses = [], [], []
+        n_eval = n_late = 0
+        if con:
+            trades = [dict(r) for r in con.execute("SELECT * FROM trades ORDER BY id")]
+            events = [dict(r) for r in con.execute("SELECT * FROM events WHERE kind != 'eval' ORDER BY id DESC LIMIT 30")]
+            pauses = [dict(r) for r in con.execute("SELECT ts, detail FROM events WHERE kind='vm_pause' ORDER BY id")]
+            n_eval = con.execute("SELECT count(*) FROM events WHERE kind='eval'").fetchone()[0]
+            n_late = con.execute("SELECT count(*) FROM events WHERE kind='eval' AND detail LIKE '%\"late\": true%'").fetchone()[0]
+            con.close()
+        closed = [t for t in trades if t["status"] == "closed"]
+        out[key] = {"trades": trades, "closed": closed, "events": events, "stats": r_stats([t["r"] for t in closed])}
+        if key == "maker":
+            out["pauses"], out["n_eval"], out["n_late"] = pauses, n_eval, n_late
+    return out
+
+
+def _h9_pause_seconds(pauses: list[dict]) -> float:
+    tot = 0.0
+    for p in pauses:
+        try:
+            tot += float(json.loads(p["detail"]).get("paused_s", 0))
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return tot
+
+
+@app.get("/api/h9")
+def api_h9(request: Request):
+    _auth(request)
+    return JSONResponse(json.loads(json.dumps(load_h9(), default=str)))
+
+
+@app.get("/h9", response_class=HTMLResponse)
+def h9_page(request: Request):
+    _auth(request)
+    d = load_h9()
+    st = d["status"]
+    cov = st.get("coverage") or {}
+    pre = st.get("prereg") or {}
+    crit = pre.get("criteria") or {}
+
+    def block(key, title):
+        b = d[key]
+        s = b["stats"]
+        rows = "".join(
+            f"<tr><td>{t['id']}</td><td>{fmt(t['signal_time'])[:16]}</td><td>{fmt(t['entry_time'])[:16]}</td>"
+            f"<td>{'LONG' if t['side'] == 1 else 'SHORT'}</td><td>{t['entry']:.1f}</td><td>{t['sl_px']:.1f}</td>"
+            f"<td>{t['tp_px']:.1f}</td><td>{fmt(t['exit'], 1)}</td><td>{fmt(t['reason'])}</td><td>{fmt(t['fee'], 3)}</td>"
+            f"<td><b>{fmt(t['r'], 2)}</b></td><td>{fmt(t['exit_time'])[:16] if t['exit_time'] else 'open'}</td></tr>"
+            for t in reversed(b["trades"][-50:]))
+        sim = st.get(key) or {}
+        state = sim.get("state", "?")
+        pos = sim.get("position") or sim.get("order")
+        pos_s = html.escape(json.dumps({k: pos.get(k) for k in ("side", "entry", "limit", "sl_px", "tp_px", "sl_pct", "size")},
+                                       default=str)) if pos else "–"
+        eq_pts = [(0, 100.0)] + [(i + 1, t["equity_after"]) for i, t in enumerate(b["closed"])]
+        eq_s = sim.get('equity') or 100.0
+        return f"""<h3>{title}</h3>
+<div class="grid">
+<div class="card"><div class="k">Closed trades</div><div class="v">{s['n']}</div><div class="k">win {fmt(s['win_rate'], 2)}</div></div>
+<div class="card"><div class="k">Expectancy (R)</div><div class="v">{fmt(s['expectancy_r'], 2)}</div><div class="k">total {fmt(s['total_r'], 1)}R · SQN {fmt(s['sqn'], 2)}</div></div>
+<div class="card"><div class="k">Equity</div><div class="v">${eq_s:.2f}</div><div class="k">missed maker fills {sim.get('missed_fills', 0)}</div></div>
+<div class="card"><div class="k">State</div><div class="v">{html.escape(str(state))}</div><div class="k">{pos_s}</div></div>
+</div>
+{svg_line(eq_pts, color='#1c64b4' if key == 'maker' else '#888')}
+<table><tr><th>#</th><th>signal (UTC)</th><th>entry (UTC)</th><th>side</th><th>entry</th><th>SL</th><th>TP</th><th>exit</th><th>reason</th><th>fee $</th><th>R</th><th>exit (UTC)</th></tr>{rows or '<tr><td colspan=12>no trades yet</td></tr>'}</table>"""
+
+    paused_h = _h9_pause_seconds(d.get("pauses", [])) / 3600
+    events = "".join(f"<tr><td>{e['ts'][:19]}</td><td>{html.escape(e['kind'])}</td><td><small>{html.escape((e['detail'] or '')[:200])}</small></td></tr>"
+                     for e in d["maker"]["events"][:25])
+    n = d["maker"]["stats"]["n"]
+    min_tr = crit.get("min_closed_trades", 30)
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="30">
+<title>hl_scalper · H9 forward paper</title>
+<style>body{{font-family:system-ui,sans-serif;margin:18px;color:#222}} .grid{{display:flex;flex-wrap:wrap;gap:12px}}
+.card{{border:1px solid #ddd;border-radius:8px;padding:10px 14px;min-width:150px}} .k{{color:#666;font-size:12px}} .v{{font-size:20px;font-weight:600}}
+table{{border-collapse:collapse;font-size:12px;margin-top:6px}} td,th{{border-bottom:1px solid #eee;padding:3px 6px;text-align:right}}</style></head><body>
+<p><a href="/">← book 15m/1h paper trader (ops test)</a></p>
+<h2>H9 forward paper test — weekdays-only book 1h/4h, BTC perp, Hyperliquid-direct fees
+<small style="color:#888">updated {str(st.get('updated', '–'))[:19]}Z</small></h2>
+<p><small>Paper only (no keys, no orders). Pre-registered out-of-sample test for H9: start {html.escape(str(pre.get('start_utc', st.get('start', '–'))))},
+rule hash {html.escape(str(st.get('rule_hash', '–'))[:16])}. Judge only after ≥ {min_tr} closed primary trades and ≥ {crit.get('min_days', 28)} days
+(progress: {n}/{min_tr} trades). Primary = hl_maker (maker 0.015 %, taker 0.045 %); shadow = hl_taker.</small></p>
+<div class="grid">
+<div class="card"><div class="k">Forward start (UTC)</div><div class="v" style="font-size:15px">{html.escape(str(st.get('start', '–'))[:16])}</div></div>
+<div class="card"><div class="k">Signal-hour evaluation coverage</div><div class="v">{fmt(cov.get('eval_coverage_pct'), 1)}%</div>
+<div class="k">{cov.get('signal_hours_evaluated', 0)} / {cov.get('signal_hours_expected', 0)} hours · late evals {d.get('n_late', 0)}</div></div>
+<div class="card"><div class="k">VM pauses logged</div><div class="v">{len(d.get('pauses', []))}</div><div class="k">≈ {paused_h:.1f} h paused (bars replayed on resume)</div></div>
+<div class="card"><div class="k">Last processed 1m bar</div><div class="v" style="font-size:15px">{html.escape(str(st.get('last_bar', '–'))[:16])}</div><div class="k">data gaps {len(cov.get('data_gaps') or [])}</div></div>
+</div>
+{block('maker', 'Primary: hl_maker execution')}
+{block('taker', 'Shadow: hl_taker execution (same signals)')}
+<h3>Recent events (primary journal)</h3><table>{events}</table>
 </body></html>"""
     return HTMLResponse(page)
 

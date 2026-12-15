@@ -304,6 +304,44 @@ the first holdout/replication invocation found no N4 rows in the index (they are
 nothing; the guard was changed to read the saved development rows, then each stage ran once. The committed code had two
 small follow-up fixes (an unused variable) before any run.
 
+
+## H9 forward paper test — pre-registration (2026-12-15, written before the run was started)
+
+Hamed confirmed on 2026-12-15 that HL-direct trading is possible (H8 route question). H9 stays **candidate, not promoted**
+(it passes gate items 1–8 on HL-direct fees but does not survive H13 deflation). This forward paper run is registered as
+the **out-of-sample test for H9** on data that did not exist when H9 was selected.
+
+* **Start:** 2026-12-15. The exact start is the forward_start event / start field written by the trader at first launch
+  (first forward 1m bar = the minute after launch); signals on 1h bars closing before it are not forward trades.
+* **Rule (unchanged, no re-tuning):** book_1h_4h_weekdays exactly as scripts/run_h9.py: book 1h entry / 4h trend,
+  Monday–Friday (UTC) signals only, structure stop 0.25–1 %, TP 3R, 72 h time stop (max_hold_bars=4320),
+  maker_ttl_bars=60, risk rules of RiskConfig with max_dd_halt=None as in the H9 research runs.
+* **Execution / fees:** primary = hl_maker (HL direct: maker 0.015 %, taker 0.045 %); the hl_taker result on the same
+  signals is logged as a shadow (separate journal). Paper only: public candles, no keys, no orders, no signing.
+* **Market data:** Hyperliquid BTC perp candles (native 1h candles for signals — HL 1m candles only reach ~3.5 days,
+  too short for the 4h EMA50; 1m candles for execution). Note: H9 was researched on Binance USD-M BTCUSDT bars; HL prices
+  and volumes differ slightly, so live signals can differ from Binance-based signals at the margin.
+* **Rule hash:** 368f0a2a7fde3f68a5011d0b1f17d11aac6254acbc3a60f54332b19edba37375 = sha256 over the sha256 of
+  signals/book.py, signals/phase1.py, backtest/engine.py, backtest/config.py, backtest/fees.py,
+  risk/manager.py, live/h9_engine.py, live/h9_paper.py (see docs/h9_forward_prereg.json). The trader logs a
+  rule_hash_mismatch event if the running code differs. Code commit: the commit that adds this section on local main.
+* **Implementation check:** live/h9_engine.py reproduces run_backtest trade for trade on the H9 sample
+  (242 hl_maker / 246 hl_taker continuous-sample trades, identical entries, exits, R), tested in tests/test_h9_paper.py.
+* **VM pauses:** the box pauses when idle; every closed 1m bar is replayed in order on resume from a persisted cursor, and
+  each detected pause is logged as a vm_pause event. Coverage = evaluated signal hours / expected signal hours
+  (status coverage, dashboard /h9).
+
+**Judgement (fixed now):**
+1. No judgement before **≥ 30 closed primary trades and ≥ 28 days** (the backlog's paper-trading minimum), and only if
+   signal-hour evaluation coverage is **≥ 90 %**; otherwise extend until it is.
+2. Interim **pass** (H9 stays candidate, forward evidence supportive): primary (hl_maker) net expectancy **≥ +0.10 R**
+   (gate item 3), primary total net R > 0, continuous max DD **≤ 20 %** (item 6), and hl_taker shadow total net R > 0.
+3. Interim **fail**: primary total net R **≤ 0** at the first judgement point → H9 rejected as a forward candidate.
+4. Anything else: inconclusive, continue to 60 closed trades and judge again with the same rules.
+5. **Promotion** is not decided by this run alone: the promotion gate is unchanged, including ≥ 150 trades (item 2),
+   t ≥ 2, regimes/folds, cost stress, and the DSR caveat. At ≈0.15 trades/day, 30 trades take ≈ 200 days and 150 trades
+   ≈ 2.7 years, so the forward run is evidence, not a promotion path on its own.
+
 ## H8 — resolved 2026-12-15 (owner decision)
 
 Hamed answered the H8 question on 2026-12-15: **yes, he can trade on Hyperliquid directly** (not through the PerpX /

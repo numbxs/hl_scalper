@@ -1,0 +1,18 @@
+{
+ "id": "H9_forward_paper",
+ "registered": "2026-12-15 (before the forward run was started)",
+ "start_utc": "2026-12-15 (exact forward_start minute is written to data/journal_h9.sqlite at first launch)",
+ "rule": "H9 = book_1h_4h_weekdays: book_signals(BookParams(htf_min=240, tf_min=60)), Monday-Friday (UTC) signals only, structure stop 0.25-1 %, TP 3R, time stop 72 h (max_hold_bars=4320), maker_ttl_bars=60; no re-tuning",
+ "primary_execution": "hl_maker: HL-direct maker 0.015 % / taker 0.045 %, post-only entry at signal close, maker TP, taker SL",
+ "shadow_execution": "hl_taker: HL-direct 0.045 % all legs, logged in data/journal_h9_taker_shadow.sqlite",
+ "market_data": "Hyperliquid BTC perp candles (native 1h for signals, 1m for execution)",
+ "rule_hash": "368f0a2a7fde3f68a5011d0b1f17d11aac6254acbc3a60f54332b19edba37375",
+ "criteria": {
+  "min_closed_trades": 30,
+  "min_days": 28,
+  "min_eval_coverage_pct": 90,
+  "interim_pass": "primary net expectancy >= +0.10 R, primary total net R > 0, max DD <= 20 %, hl_taker shadow total net R > 0",
+  "interim_fail": "primary total net R <= 0 at the first judgement point",
+  "promotion": "unchanged promotion gate incl. >= 150 trades (about 2.7 years at 0.15 trades/day); the forward run alone cannot promote H9 by then"
+ }
+}
